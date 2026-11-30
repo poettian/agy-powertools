@@ -41,7 +41,7 @@
 | `project.json`、`package.json` | 仓库与更新源指向 `https://github.com/poettian/agy-powertools` |
 | `lib/settings.mjs` | `autoCheckUpdates` 与所有非展示项默认 `false`；`normalizeSettings()` 通过 `LOCKED_DISABLED_SETTINGS` 强制锁死禁用项，防止旧配置或手动编辑重新激活 |
 | `lib/native-panels.js` | `SETTINGS_CATS` 与 `settingsCategories` 仅保留 `general` / `beams` / `features`（标题为「统计与进度」）；`sections` 仅保留对应的三个纯展示分组 |
-| `lib/native-ui.js` | 同步精简 `defaults`；实现本地额度快照缓存与按需触发逻辑（见 3.3） |
+| `lib/native-ui.js` | 同步精简 `defaults`；实现本地额度快照缓存与按需触发逻辑（见 3.3）；输入框流光（`composerWorkingBeam`）开启后常驻显示 |
 | `lib/native-client.js` | `installRequestOverrides()` 仅在存在配置覆盖或编辑态时才包裹 `sendService.sendUserCascadeMessage`，默认保持客户端原生发送函数不变 |
 | `lib/package.mjs` | `PACKAGE_ITEMS` 与 `required` 均不包含 `rules` 与 `mcp_config.json`，仓库中不存在 `rules/` 目录和 `mcp_config.json` |
 
