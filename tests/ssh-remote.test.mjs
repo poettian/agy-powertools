@@ -16,7 +16,7 @@ import {
   createRemoteTelemetryBridge
 } from '../lib/ssh-remote.mjs';
 import { parseSessionData } from '../lib/session-parser.mjs';
-import { startNativeIntegration, isHubTarget } from '../lib/native-host.mjs';
+import { startNativeIntegration, isHubTarget, nativeBundleHash } from '../lib/native-host.mjs';
 
 const varint = value => {
   const bytes = [];
@@ -120,8 +120,14 @@ test('resolveSshWindowConfig and resolveRemotePosixPath resolve metadata and POS
 
     assert.deepEqual(resolveSshWindowConfig('homelab', { userDataDir: dir }), { host: 'homelab', configFile: customCfgA });
     assert.deepEqual(resolveSshWindowConfig('backup', { userDataDir: dir }), { host: 'backup', configFile: customCfgB });
-    assert.deepEqual(resolveSshWindowConfig('missing-cfg', { userDataDir: dir }), { host: 'missing-cfg', configFile: '' });
-    assert.deepEqual(resolveSshWindowConfig('evil', { userDataDir: dir }), { host: 'evil', configFile: '' });
+    assert.throws(() => resolveSshWindowConfig('backup', { userDataDir: dir, liveWindow: true }), /尚未确认/);
+    assert.throws(() => resolveSshWindowConfig('missing-cfg', { userDataDir: dir }), /配置文件/);
+    assert.throws(() => resolveSshWindowConfig('evil', { userDataDir: dir }), /配置文件/);
+    writeFileSync(join(dir, 'ssh_windows.json'), JSON.stringify({ windows: [
+      { host: 'shared', configFile: customCfgA }, { host: 'shared', configFile: customCfgB }
+    ] }));
+    assert.throws(() => resolveSshWindowConfig('shared', { userDataDir: dir }), /相同主机别名/);
+    assert.deepEqual(resolveSshWindowConfig({ host: 'shared', configFile: customCfgB }, { userDataDir: dir }), { host: 'shared', configFile: customCfgB });
 
     assert.equal(resolveRemotePosixPath('file:///data/projects/a%20b.gd#L10'), '/data/projects/a b.gd');
     assert.equal(resolveRemotePosixPath('file:///data/project-C#/src/app.cs#L10-L20'), '/data/project-C#/src/app.cs');
@@ -397,6 +403,7 @@ test('startNativeIntegration routes SSH windows to remoteTelemetry, isolates dis
                   result: {
                     value: {
                       version: JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
+                      bundleHash: nativeBundleHash(),
                       healthy: true,
                       mounted: isSsh ? 2 : 1,
                       conversationId: isSsh ? 'c-remote' : 'c-local',
@@ -410,7 +417,7 @@ test('startNativeIntegration routes SSH windows to remoteTelemetry, isolates dis
                 return {
                   result: {
                     value: {
-                      ua: 'Mozilla/5.0 Antigravity/2.34.0',
+                      ua: 'Mozilla/5.0 Antigravity/2.34.0', isHub: true,
                       sshKind: isSsh ? 'ssh' : '',
                       sshHost: isSsh ? 'homelab' : '',
                       title: isSsh ? 'Proj - Antigravity (SSH: homelab)' : 'Local - Antigravity'
@@ -474,9 +481,10 @@ test('startNativeIntegration routes SSH windows to remoteTelemetry, isolates dis
     const health = await stop.health();
     assert.equal(health.healthy, true);
     assert.equal(health.connected, true);
+    assert.equal(health.bundleHash, nativeBundleHash());
     assert.deepEqual(health.windows, [
-      { sshHost: null, healthy: true, mounted: 1, conversationId: 'c-local' },
-      { sshHost: 'homelab', healthy: true, mounted: 2, conversationId: 'c-remote' }
+      { sshHost: null, healthy: true, bundleHash: nativeBundleHash(), mounted: 1, conversationId: 'c-local' },
+      { sshHost: 'homelab', healthy: true, bundleHash: nativeBundleHash(), mounted: 2, conversationId: 'c-remote' }
     ]);
 
     targets[1].title = 'Bare Title On Settings';
@@ -538,7 +546,7 @@ test('local state cache invalidates on task.md edits, execution.live/subagent ti
             if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
             if (method === 'Runtime.evaluate') {
               const expr = String(params.expression || '');
-              if (expr.includes('navigator.userAgent')) return { result: { value: { ua: 'Antigravity/2.35.2', sshKind: '', sshHost: '', title: target.title } } };
+              if (expr.includes('navigator.userAgent')) return { result: { value: { ua: 'Antigravity/2.35.2', isHub: true, sshKind: '', sshHost: '', title: target.title } } };
               if (expr.includes('globalThis.__agyPowertoolsReceive')) {
                 const match = expr.match(/globalThis\.__agyPowertoolsReceive\?\.\((\d+),([\s\S]+)\)$/);
                 if (match) replies.push({ id: Number(match[1]), payload: JSON.parse(match[2]) });

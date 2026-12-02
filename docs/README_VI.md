@@ -229,6 +229,123 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.8
+
+**Tính năng mới**
+- `paste` Hỗ trợ dán văn bản thuần kích thước lớn từ bảng tạm (1-32 MiB): lưu bất đồng bộ văn bản thuần 1-32 MiB vào thư mục dữ liệu cục bộ của PowerTools với cơ chế tự động dọn dẹp 14 ngày / 256 MiB và chèn dưới dạng tham chiếu tệp trên đầy đủ 13 ngôn ngữ giao diện (PR #265, cảm ơn @LeonMinGod)
+
+**Sửa lỗi và độ tin cậy**
+- `composer` Lọc các yêu cầu nén phụ trợ và yêu cầu đầu ra bằng 0 khỏi thống kê tốc độ và biểu đồ đường nhỏ, căn chỉnh trung bình theo cửa sổ, định dạng TTFT dưới 1 giây theo dạng `xxxms`, ẩn thanh bộ nhớ đệm cũ trước khi nén, hiển thị đầy đủ vòng lỗi khi vượt dung lượng, căn chỉnh chỉ số ô màu, hiển thị `<0.1%` cho cửa sổ 1M, chuyển `SpeedIcon` sang thang logarit, thụt lề token suy nghĩ kèm giải thích trên 13 ngôn ngữ và sửa tọa độ di chuột cho SVG có khung đệm (PR #260, #261, #262, cảm ơn @GavinYeow123)
+- `overview` Sửa lỗi biểu đồ đường nhỏ chi phí dưới 1 USD bị phẳng, chia tỷ lệ ngày tương lai và cửa sổ hiển thị của bản đồ nhiệt năm, dự án chưa có giá `-`, tô sáng `__other__` từ hạng 6 trở đi và chú giải dưới 1 ngày, tiêu đề trống khi 0 token, tóm tắt khoảng `yesterday`/`24h`, dự phòng khi bộ lọc tài khoản lỗi thời, tràn ngăn xếp với >100k yêu cầu, bảo vệ biệt danh/tên thiết bị khỏi bị dịch nhầm, cùng điền bổ sung enum model và ID dự phòng (PR #273, #274, cảm ơn @GavinYeow123)
+- `quota` Tách biệt trạng thái hạn mức tuần `expired` và `unstarted` kèm giới hạn 7 ngày, bổ sung làm mới thủ công có mục tiêu theo WAL/24h và ngang hàng thư mục có giới hạn mà không cần quét toàn bộ CSDL lịch sử, đồng bộ `recorded`/`retryErrors` giữa Tổng quan và Trạng thái cùng `avgTps` ưu tiên luồng trực tiếp (#276, cảm ơn @GavinYeow123), đồng thời tạm dừng thăm dò bảng điều khiển mỗi 15 giây khi ẩn hoặc ở tab khác (#275, cảm ơn @GavinYeow123)
+- `session` Đồng bộ tổng token của `telemetry` với bảng `requests` trong SQLite, khử trùng lặp `errorCount`, tính cả thời lượng không truyền trực tiếp và điểm kiểm tra vào `modelTimeMs`, lưu bộ nhớ đệm đọc giá/tỷ giá theo `mtimeMs:size` và đưa ngày UTC vào bộ nhớ đệm trạng thái cục bộ (#263, cảm ơn @GavinYeow123)
+- `accounts` Xác minh lại `stillDepleted()` trước/sau khi tìm tài khoản ứng viên và trước khi thực thi đếm ngược, kèm dự phòng `active` cho trường hợp một nhóm (PR #259, cảm ơn @yulong-ge)
+- `sidebar` Gia cố nhận diện DOM/fiber cho câu hỏi phụ đa tab và dọn dẹp trình cung cấp dùng chung (#272, cảm ơn @foreverchen9)
+
+### v2.19.7
+
+**Tính năng mới**
+- `accounts` Bổ sung tùy chọn "Nhóm hạn mức kích hoạt" (`autoSwitchQuotaGroup`: `any` / `active` / `gemini` / `claude`, mặc định `any`) trong Cài đặt -> Tài khoản -> Tự động chuyển trên đầy đủ 13 ngôn ngữ giao diện để kiểm soát nhóm hạn mức nào kích hoạt kiểm tra trước 5%, tự động chuyển khi cạn và xếp hạng tài khoản ứng viên (#250, cảm ơn @Ceasers)
+
+**Sửa lỗi và độ tin cậy**
+- `quota` Sửa lỗi cộng dồn hai lần ở `segDelta` khi `remainingFraction` bật tăng nhẹ hoặc dao động ngắn bằng phép rút gọn chuỗi liên tiếp kết hợp điểm kiểm tra giảm đơn điệu và siết chặt cắt biên `cycleStartMs` (#253, cảm ơn @fanchengliu)
+- `sidebar` Tiếp tục hiển thị các tác vụ câu hỏi phụ `/btw` đang chạy nền trong Nhóm hội thoại đang chạy ở thanh bên sau khi chuyển hội thoại (thăm dò tiết lưu 4 giây và hết hạn sau 60 giây) (#252, cảm ơn @Ceasers), đồng thời giới hạn kiểm tra lượt đang chạy của Beta AI trong hội thoại hiện tại để tác vụ nền không còn khóa các đoạn chat nhàn rỗi hoặc mới tạo (PR #257, cảm ơn @nyt999sq)
+- `ui` Thêm rãnh nền khép kín tinh tế tự thích ứng giao diện phía sau vòng hào quang hạn mức còn một phần hoặc đã cạn trên ô nhập để dễ quan sát tiến độ còn lại, và giảm tốc tia hoạt động xuống ~20fps khi cửa sổ mất tiêu điểm nhưng vẫn hiển thị thay vì đóng băng giữa chừng, đồng thời vẫn tạm dừng hoàn toàn khi bị ẩn (#254, cảm ơn @axunhiro-source)
+- `windows` Khởi chạy Antigravity với `windowsHide: false` từ các lối tắt chạy trực tiếp trên Windows để cửa sổ chính hiển thị ngay lập tức (#256, cảm ơn @sfgawrgarf)
+- `subagent` Bổ sung cơ chế dự phòng danh mục Codex gồm `models_cache.json` (giới hạn 4 MiB) và `[desktop] enabled-reasoning-efforts` cùng TTL bộ nhớ đệm `config.toml` suy giảm 15 giây, bảo toàn mức suy luận Codex đã lưu kèm cảnh báo model chưa cấu hình ở trạng thái không suy giảm (13 ngôn ngữ) và đồng bộ trực tiếp `phase` trong `SubagentWorkspaceView` (PR #255, cảm ơn @nyt999sq)
+
+### v2.19.6
+
+**Tính năng mới**
+- `overview` Bổ sung cột "TTFT TB" (`Avg TTFT`) ngay sau cột "Chi phí" trong bảng Thống kê model của Tổng quan trên đầy đủ 13 ngôn ngữ giao diện, tự động loại trừ các mẫu xả đuôi bộ đệm (`isBufferedTailFlush`) khi đã có mẫu truyền trực tiếp thực sự (PR #234, cảm ơn @qimengdunjia; cơ chế lọc xả đuôi bộ đệm lấy cảm hứng từ PR #239, cảm ơn @Hi-Jiajun)
+- `sync` Bổ sung công tắc mặc định tắt "Nhóm hạn mức dùng chung (Nhóm gia đình)" trong mục Đồng bộ mức sử dụng đa thiết bị cho các thiết bị đồng bộ dùng chung một hạn mức gia đình trên nhiều tài khoản khác nhau, đồng thời sửa lỗi lọc hạn mức tuần cho "Tất cả tài khoản" và khôi phục `remoteGapLocked` khi đồng bộ trễ (#237, cảm ơn @Fang-Zang)
+
+**Sửa lỗi và độ tin cậy**
+- `subagent` Sửa lỗi treo khóa chết hơn 150 giây khi đóng MCP stdio, treo đường ống stdio của tiến trình cháu Shell/Codex, thời gian ngủ `Retry-After` không giới hạn, dự phòng `max_completion_tokens` và cắt cụt ranh giới UTF-8 khi nén ngữ cảnh cùng điều kiện tranh chấp đa tiến trình trên `live-status.json` (#244, cảm ơn @GavinYeow123); nâng mặc định bộ giám sát không hoạt động của Codex lên 15 phút kèm nhịp tim theo tăng trưởng tệp rollout và tùy chọn cấu hình `idleTimeoutMs` (#247, cảm ơn @SmileYangzy)
+- `backend` Giải quyết 7 trường hợp biên cốt lõi ở backend: lưu giữ `availableModels` khi tải lại tài khoản, xuất `workspace` trong `parseSessionData`, leo thang `SIGKILL` cho Codex `app-server`, xử lý khối mã Markdown dùng CRLF trong trình dịch, lệch khóa bộ nhớ đệm âm cho ghi chú phát hành bản địa hóa, bảo vệ ghi thiết lập Sidecar và định giá model theo tiền tố dài nhất kèm kiểm tra số hữu hạn/ngày hợp lệ (PR #241, cảm ơn @GavinYeow123)
+- `ui` Sửa rò rỉ RAF 60fps khi di chuột vào `ProgressOrb` đã hoàn tất, bão `MutationObserver` 2Hz và dự phòng khi mất ngữ cảnh WebGL trong `ComposerWorkingBeam`, thăm dò cảnh báo 4Hz khi cửa sổ ẩn và lỗi kẹt trạng thái kéo đổi kích thước thanh bên (PR #242, cảm ơn @GavinYeow123); ngăn `WebContentsView` của trình duyệt tích hợp Antigravity che khuất ngăn tác nhân phụ đang neo (#248, cảm ơn @SmileYangzy)
+- `windows` Dự phòng dùng `%APPDATA%\Antigravity\bin\agy-node.cmd` đi kèm cho lối tắt khởi chạy trực tiếp trên Windows (PR #240, cảm ơn @statertly-pixel) và tách tiến trình khởi động lại Windows khỏi `cmd.exe` để `conhost.exe` đóng gọn thay vì tồn đọng (#238, cảm ơn @sfgawrgarf)
+- `security` Bảo toàn các thuộc tính i18n được cập nhật động, ngăn nâng cấp tự động cho phép từ `once -> session`, đồng thời gia cố ẩn thông tin xác thực trong URL proxy, IPv6 `CONNECT` và RFC 1928 SOCKS5 (PR #243, cảm ơn @GavinYeow123); yêu cầu thăm dò CDP hub tường minh trước khi gắn kết RPC, bảo vệ các RPC `file.*` trên cửa sổ từ xa hoặc chưa thăm dò, loại bỏ `x-api-key`/`x-goog-api-key` khi chuyển hướng trực tiếp khác nguồn, và siết chặt dọn dẹp trình khởi chạy macOS cùng kiểm tra `.cmd`/ADS trên Windows (#246, cảm ơn @GavinYeow123)
+- `perf` Nâng cấp tìm kiếm bản ghi hội thoại lên I/O bất đồng bộ có ngân sách với bộ lọc trước truy vấn thoát JSON và khôi phục chính xác lượt cuối cùng/tiêu đề; nâng bộ nhớ đệm phân tích DB lên LRU 128 mục kèm bộ nhớ đệm theo dấu tệp cho `subagents.stats`, giới hạn bộ nhớ đệm `usage-sync` kèm dọn ảnh chụp SSH mồ côi, và áp đặt giới hạn tệp 10 MiB cùng thời gian chờ biểu thức chính quy cô lập trong Worker cho công cụ không gian làm việc (#245, cảm ơn @GavinYeow123)
+
+### v2.19.5
+
+**Tính năng mới**
+- `i18n` Bổ sung tiếng Thái (`ไทย`, ngôn ngữ giao diện thứ 13), bao phủ menu gốc, trang cài đặt, bộ đếm ngược và phát hiện bỏ qua dịch suy nghĩ (PR #232, cảm ơn @EEMEEMMEEx)
+- `pricing` Mở rộng hiển thị tỷ giá trực tiếp lên 16 đơn vị tiền tệ phổ biến toàn cầu (`USD`, `CNY`, `HKD`, `TWD`, `EUR`, `GBP`, `JPY`, `KRW`, `THB`, `SGD`, `CAD`, `AUD`, `BRL`, `TRY`, `VND`, `RUB`), tự động định dạng không chữ số thập phân cho `JPY`/`KRW`/`VND` và tương thích ngược với bộ nhớ đệm `fx-rate.json` cũ (mở rộng dựa trên PR #232, cảm ơn @EEMEEMMEEx)
+
+**Sửa lỗi**
+- `quota` Siết chặt chính sách đồng bộ hạn mức nền: thăm dò định kỳ trong nền, đồng bộ sau mỗi lượt hội thoại và mở trang Tổng quan thông thường giờ chỉ đọc bộ nhớ đệm cục bộ của `language_server` phía máy khách, không tự động kích hoạt `forceRefresh: true` trong nền; dừng thăm dò nền khi tắt các hiển thị hạn mức và tự động đổi tài khoản đồng thời bảng đang đóng; bổ sung thời gian chờ 30 giây cho làm mới thủ công và 5 phút cho bước xác minh tự động đổi tài khoản khi cạn hạn mức (#231, cảm ơn @xCube007)
+- `ui` Thống nhất hệ thống cỡ chữ, độ đậm và khoảng cách dòng giữa các hàng chính của trang cài đặt với tiêu đề ngăn con, nhãn thanh trượt và văn bản mô tả, tránh tình trạng nhãn mục con trông đậm hơn hàng cha hoặc bố cục chật chội trên macOS và các nền tảng khác (#225, cảm ơn @inkcoalw-arch)
+
+### v2.19.4
+
+**Sửa lỗi**
+- `updates` Sửa lỗi hoàn tác nhầm khi cập nhật trong ứng dụng trên Windows nếu bước kiểm tra `/health` của sidecar ứng viên hết thời gian chờ: chuyển sang xác minh phiên bản trình kết xuất đang chạy, dấu vân tay gói và trạng thái sẵn sàng qua CDP loopback, đồng thời xác nhận cùng PID và danh tính của sidecar ứng viên vẫn hoạt động trước và sau khi kiểm tra (kế thừa từ PR #213 và bổ sung xác minh PID sau khi thăm dò, cảm ơn @xiaojinlucky)
+- `windows` Sửa lỗi `install.ps1` / `uninstall.ps1` thất bại trong chế độ PowerShell `ConstrainedLanguage` bằng cách dùng `$env:APPDATA` và `node --version`, đồng thời bổ sung nhật ký chẩn đoán đã ẩn thông tin nhạy cảm cùng thông báo giao diện rõ ràng trong `credential-vault` khi `Add-Type` bị chính sách ConstrainedLanguage chặn (#210, cảm ơn @Ceasers)
+- `progress` Giữ cho quả cầu tiến độ tác vụ 3D tiếp tục hoạt ảnh khi được bật ngay cả khi hệ điều hành đang bật chế độ giảm chuyển động (tương đồng với #174), đồng thời giữ nguyên cơ chế tự động tạm dừng khi cửa sổ mất tiêu điểm hoặc bị ẩn (#215, cảm ơn @Myoontyee)
+
+### v2.19.3
+
+**Sửa lỗi**
+- `sync` Sửa lỗi `scripts/sync.mjs` vẫn chạy đồng bộ ngay lập tức khi truyền `set-dir --disable` hoặc `add-ssh --disable`; tuần tự hóa việc xuất bản chụp cục bộ trong bộ điều phối đồng bộ và kiểm tra lại cờ bật cùng phiên bản cấu hình trước khi xuất bản (#180, cảm ơn @csszyft)
+- `quota` Ngừng loại bỏ các yêu cầu từ mô hình chưa có giá khỏi bộ đếm token, bộ đếm yêu cầu và mốc kiểm tra để các mô hình mới thêm không kích hoạt nhầm phát hiện chênh lệch từ xa; giữ ước tính token hoạt động trong khi tạm dừng ngoại suy USD cho đến khi có bảng giá (#182, cảm ơn @csszyft)
+- `subagent` Hỗ trợ `waitMs: 0` và `async: true` trong `external_worker_run` để khởi chạy tức thì không chặn và kiểm tra trạng thái khi điều phối MCP tuần tự, đồng thời ngăn việc lược bỏ `cwd` tự quay về thư mục cài đặt plugin (#183, cảm ơn @GavinYeow123)
+
+### v2.19.2
+
+**Tính năng mới**
+- `updates` Bổ sung kênh cập nhật kép "Ổn định (Stable)" / "Beta" trong **Cài đặt -> Giới thiệu** với so sánh phiên bản phát hành trước theo SemVer 2.0, cô lập bộ nhớ đệm theo từng kênh, không hạ phiên bản khi chuyển về Ổn định và huy hiệu Beta gọn nhẹ
+- `progress` Bổ sung công tắc phụ "Hiển thị quả cầu trạng thái 3D" (`progressOrb`) bên dưới mục "Tiến độ tác vụ" để tắt canvas quả cầu 3D và dừng gọn vòng lặp hoạt ảnh mà không gây xô lệch bố cục (#205, cảm ơn @lkw0831)
+
+**Sửa lỗi**
+- `updates` Tự động dự phòng sang proxy hệ thống của hệ điều hành (Windows/macOS/Linux) khi proxy không cần TUN của Powertools và các biến môi trường proxy đều chưa được thiết lập, đồng thời tự động chuyển sang kết nối trực tiếp nếu không thể truy cập proxy hệ thống (#203, cảm ơn @notsoabstract)
+- `sidebar` Sửa lỗi thẻ xem trước phản hồi khi di chuột trên thanh bên bị kẹt mở khi rời chuột trong vòng 150ms hoặc di chuyển qua phần tử không phải dòng hội thoại, bổ sung lớp kiểm tra ranh giới khi di chuyển con trỏ và cơ chế dọn dẹp thẻ mồ côi (#207, cảm ơn @Hibioru421)
+- `sidebar` Sửa lỗi tùy chọn "Ẩn vòng xoay 4 chấm mặc định" không ẩn được vòng xoay của nhóm theo dõi và vòng xoay trên các dòng tác vụ con/tác nhân phụ đang chạy (#202, cảm ơn @foreverchen9)
+- `host` Bổ sung dấu vân tay nội dung `bundleHash` cho cơ chế tiêm trực tiếp để các lần cài đặt ghi đè cùng phiên bản tự nạp lại giao diện ngay lập tức mà không cần khởi động lại
+
+### v2.19.1
+
+**Tính năng mới**
+- `custom-css` Bổ sung trình chỉnh sửa CSS tùy chỉnh (`custom.css`) dạng chọn tham gia (mặc định tắt), lưu bền vững, nạp lại tức thì và kèm trình trợ giúp prompt AI (#184 / PR #187, cảm ơn `@csszyft`)
+- `subagent` Bổ sung nút nổi "Trích dẫn" khi bôi đen văn bản kèm thẻ chip trích dẫn ở ô nhập tiếp theo, nhóm công cụ thu gọn gốc, bộ nhớ đệm chi tiết LRU 24 mục và nút xóa tác vụ đã hoàn thành (PR #185, cảm ơn `@csszyft`)
+- `subagent` Bổ sung luồng SSE qua API trực tiếp cho cả 4 giao thức với thời gian chờ/thử lại theo tín hiệu nhịp tim (heartbeat) và nén ngữ cảnh tự động dựa trên danh mục cửa sổ ngữ cảnh theo mô hình (PR #185, cảm ơn `@csszyft`)
+- `turn-meta` Hiển thị chi phí lượt `/compact` thủ công độc lập căn phải ngay dưới bong bóng người dùng và lọc bỏ các lần sinh trống, thất bại hoặc lỗi 429 để tránh làm lệch ước tính nén ngữ cảnh (PR #190, cảm ơn `@csszyft`)
+- `updates` Bản địa hóa ghi chú phát hành trong **Cài đặt -> Giới thiệu** trên toàn bộ 12 ngôn ngữ từ `docs/README_<LANG>.md` với cơ chế dự phòng song ngữ và tải trì hoãn không chặn giao diện (PR #198, cảm ơn `@nhattuan612`)
+
+**Sửa lỗi**
+- `update` Tách rời bước xác thực gói liên phiên bản (`crossVersion`), hiển thị trực tiếp lỗi cập nhật thay vì treo ở trạng thái "Đang tải xuống...", bổ sung `update-worker.log` cùng cơ chế báo lỗi nhanh khi worker dừng đột ngột và thêm nút đóng cho biểu ngữ đang tải cập nhật (#177, #193, #197 / PR #191, cảm ơn `@jakero`)
+- `subagent` Giới hạn chặt chẽ phần tổng quan tác nhân phụ Powertools bên phải và khung bên gắn cố định theo đúng hội thoại đang mở (tự động ẩn khi chuyển sang phiên trống kèm khôi phục theo từng hội thoại và nút chuyển nội tuyến "Hiện tại / Tất cả"), gia cố cơ chế gán phiên cha khi chạy song song, sửa lỗi cắt góc bong bóng người dùng và tràn ngang flex, đồng thời dùng biểu tượng SVG nội tuyến cho "Trích dẫn" và "Tìm kiếm web"
+- `subagent` Sửa lỗi phát hiện tệp shim `codex.exe` toàn cục của npm trên Windows kèm gợi ý ACL cho Store MSIX (#176 / PR #186, cảm ơn `@GavinYeow123`), gỡ bỏ giới hạn `maxTokens` cố định kèm lớp bảo vệ tránh suy nghĩ rỗng (PR #178, cảm ơn `@csszyft`), giữ nguyên `thoughtSignature` của Gemini và `functionCall.id` gốc với gắn thẻ `syntheticId` tường minh (#181 / PR #194, cảm ơn `@BigApple12138`), và cho phép điểm cuối `http://` trực tiếp cho nhà cung cấp AI tùy chỉnh (#201)
+- `ssh` & `translate` Khôi phục hàm xuất `reconnectSshWindow` bị thiếu trong `lib/native-client.js` (#170 / PR #171, cảm ơn `@qimengdunjia`), `useCache`/`kind: 'title'` trong `lib/translator.mjs` và đồng bộ cài đặt Sidecar (PR #175, cảm ơn `@everlst`)
+- `accounts` Gia cố bảo mật khởi chạy lại trên Windows (kiểm tra Junction/reparse-point, xác thực biên nhận, khóa loại trừ `runSwitchExclusive`, phân biệt mã lỗi Win32 `1168`) và giữ lại bản nháp chưa gửi trong ô nhập liệu qua các lần khởi chạy lại khi đổi tài khoản mà không dùng VBScript (#188 / PR #189, cảm ơn `@csszyft`)
+- `ui` & `i18n` Loại bỏ tiêu đề mục bị trùng trong Cài đặt Beta ("Dịch thuật" / "Hỗ trợ & Tác nhân"), sửa lỗi cắt xén do flex-shrink trong Cài đặt QuickPopover, sửa lỗi chồng lấn cột thời gian và mô hình trên bảng Request ở mọi ngôn ngữ (PR #199, cảm ơn `@jakero`) và bổ sung đầy đủ các bản dịch giao diện gốc còn thiếu trên cả 12 ngôn ngữ (PR #192, cảm ơn `@Assistest`)
+
+### v2.19.0
+
+**Tính năng mới**
+- `overview` Bổ sung biểu đồ vòng tròn phân bổ mức dùng theo dự án/không gian làm việc và danh sách bản đồ nhiệt hoạt động 28 ô trong Tổng quan, hỗ trợ chuyển đổi theo Token, Request và Chi phí (PR #167, cảm ơn `@hankexu`)
+- `ssh` Hỗ trợ sao lưu mã hóa thông tin đăng nhập đa tài khoản từ xa, chuyển tài khoản kèm kết nối lại và quy chiếu mức sử dụng theo khung yêu cầu trong cửa sổ Linux SSH (#170 / PR #171, cảm ơn `@qimengdunjia`)
+- `sidebar` Bổ sung tùy chọn giữ hội thoại chưa đọc, thay đổi chiều cao danh sách bằng kéo thả hoặc bàn phím và xem trước phản hồi khi di chuột cho nhóm theo dõi "Đang chạy" ghim trên thanh bên (#165 / PR #172, cảm ơn `@FlowerOfFire`, `@openai0229`)
+- `translate` Bổ sung tùy chọn tự động dịch tiêu đề hội thoại mới trong mục Nâng cao bằng lệnh đổi tên gốc cục bộ, không ghi đè tiêu đề cũ hoặc tiêu đề người dùng tự sửa (PR #175, cảm ơn `@everlst`)
+- `auto-allow` Bổ sung tùy chọn tự động cho phép hộp thoại cấp quyền (mặc định tắt) trong Thống kê & Hội thoại với phạm vi tùy chỉnh và giới hạn chỉ dùng ở chế độ Turbo (PR #166, cảm ơn `@shusfun`)
+- `windows` Bổ sung lối tắt khởi chạy trực tiếp một bước trên màn hình nền Windows trong cài đặt Proxy không cần TUN để áp dụng proxy và cổng gỡ lỗi ngay từ lần khởi động nguội mà không cần khởi động lại (#168, cảm ơn `@wuyi-levard`)
+- `ui` Tinh chỉnh bố cục cửa sổ hẹp, hiệu ứng chuyển nội dung thẻ theo hướng, hiệu ứng đóng thẻ nổi đồng nhất và thanh lọc ghim cố định (PR #162, cảm ơn `@ChouChiu`)
+
+**Sửa lỗi**
+- `subagent` Đồng bộ khung tác nhân phụ gắn cố định theo phong cách gốc với thanh tiêu đề tối giản và cột căn giữa 680px, đồng thời bỏ thẻ "Tác nhân phụ" thừa trên thanh trên cùng
+- `subagent` Sửa lỗi đo cửa sổ ngữ cảnh của tác nhân phụ bằng cách đọc trực tiếp `last_token_usage` và `model_context_window` từ rollout Codex và cộng dồn token bộ nhớ đệm tách rời của Anthropic
+- `subagent` Ngăn tác nhân phụ ngoài chạy dài bị hủy ở giới hạn 3 phút của MCP nhờ chạy nền tách biệt, tiếp tục chờ bằng `waitOnly` và bộ giám sát ngắt quãng hoạt động
+- `quota` Sửa lỗi ước lượng hạn mức thấp trên tài khoản mới đăng nhập đã tiêu hao trước đó bằng cách lưu bền cờ chênh lệch từ xa vượt quá 16 mốc kiểm tra, nới lỏng phát hiện mẫu đầu tiên và ưu tiên các đoạn tăng trưởng cục bộ đã xác thực
+- `accounts` Ngăn các hàng trong cửa sổ nổi tài khoản ở thanh bên bị nén và chồng lấn khi lưu nhiều hơn 3 tài khoản (#173, cảm ơn `@onekuta`)
+- `tooltip` Đảm bảo chú thích nổi ở thanh chân lượt luôn đóng khi con trỏ rời khỏi mục tiêu hoặc cửa sổ (#169, cảm ơn `@Hibioru421`)
+- `motion` Vẫn phát các hiệu ứng viền sáng ô nhập liệu và thanh bên mà người dùng chủ động bật ngay cả khi hệ điều hành bật chế độ giảm chuyển động (#174, cảm ơn `@YttriumWillow`)
+- `windows` Tự động vá `sidecar.json` đã cài sang đường dẫn `node.exe` cục bộ chỉ gồm ký tự ASCII khi tên người dùng chứa ký tự không phải ASCII làm lỗi `agy-node.cmd` của Antigravity (#138, cảm ơn `@xyjddd`)
+
+**Hiệu năng**
+- `motion` Tự động tạm dừng hiển thị viền sáng ô nhập liệu và quả cầu tiến độ 3D khi cửa sổ bị ẩn hoặc mất tiêu điểm (PR #162)
+- `sidebar` Thu hẹp phạm vi theo dõi DOM cho tính năng xem trước phản hồi khi di chuột thay vì quan sát toàn bộ cây con `document.body`
+
 ### v2.18.0
 - **Tác nhân phụ (Powertools) (Beta, mặc định tắt)**: Ủy quyền các tác vụ đọc/ghi mã nguồn, chạy kiểm thử và rà soát kho lưu trữ cục bộ qua MCP chính thức (`agy-powertools_external`) cùng Skill nạp dần cho OpenAI Codex cục bộ (tự động phát hiện `codex` CLI độc lập và tệp thực thi tích hợp của `Codex Desktop` trên Windows Store / macOS, tự lấy danh sách mô hình giữ nguyên chữ hoa/thường và mức độ suy luận theo từng mô hình) hoặc các nhà cung cấp tùy chỉnh 4 giao thức, với chi phí hook `PreInvocation` bằng không.
 - **Khung bên gắn cố định gốc, thẻ và không gian làm việc toàn màn hình**: Bổ sung mục `Tác nhân phụ (Powertools)` gọn một dòng `32px` trong Tổng quan kèm vòng tròn ngữ cảnh và nhãn tên mô hình chính xác; nhấp vào sẽ mở khung gắn cố định tích hợp với thanh thẻ gốc của bảng phụ trợ hoặc mở rộng thành không gian làm việc toàn màn hình, tái sử dụng Markdown gốc, khối thu gọn và bong bóng người dùng để hiển thị quá trình suy nghĩ, lệnh gọi công cụ, thay đổi tệp `+X -Y`, cửa sổ nổi ngữ cảnh và tốc độ, nhắn tiếp nhiều lượt cùng lệnh sao chép tiếp quản Codex trên terminal.

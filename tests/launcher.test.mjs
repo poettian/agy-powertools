@@ -22,7 +22,10 @@ import {
   maybeAutoRelaunchMac,
   recordDebugPortReady,
   scheduleRelaunchWithDebugPort,
+  verifyRelaunchStarted,
   isRemoteSshEnvironment,
+  MAC_DIRECT_LAUNCHER_BUNDLE_ID,
+  MAC_DIRECT_LAUNCHER_NAME,
   resolveLocalFilePath,
   resolveVerifiedLocalFilePath,
   isWindowsRunnableFile,
@@ -82,6 +85,7 @@ test('macOS removes legacy duplicate launcher app, auto-relaunches with circuit 
     const legacyApp = join(home, 'Applications', 'Antigravity (Powertools).app');
     mkdirSync(join(legacyApp, 'Contents', 'MacOS'), { recursive: true });
     writeFileSync(join(legacyApp, 'Contents', 'MacOS', 'launcher'), '#!/bin/sh\n', 'utf8');
+    writeFileSync(join(legacyApp, 'Contents', 'Info.plist'), `<key>CFBundleIdentifier</key><string>${MAC_DIRECT_LAUNCHER_BUNDLE_ID}</string>`);
 
     // configureLaunchers on macOS no longer creates a duplicate .app and cleans up legacy ones
     const res = configureLaunchers({ home, dataDir, platform: 'darwin', sandbox: true });
@@ -136,6 +140,107 @@ test('macOS removes legacy duplicate launcher app, auto-relaunches with circuit 
     const recovered = maybeAutoRelaunchMac({ dataDir, home, platform: 'darwin', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5004' }, enabled: true, macAutoRelaunch: true, now: now + 390_000, relaunch: fakeRelaunch });
     assert.equal(recovered.relaunched, true);
     assert.equal(launches, 3);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('macOS configure and restore only remove owned launcher bundles directly in Applications', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-launcher-ownership-'));
+  try {
+    for (const operation of [configureLaunchers, restoreLaunchers]) {
+      const home = join(root, operation.name);
+      const dataDir = join(home, 'data');
+      const apps = join(home, 'Applications');
+      const owned = join(apps, MAC_DIRECT_LAUNCHER_NAME);
+      const outside = join(home, 'Documents', MAC_DIRECT_LAUNCHER_NAME);
+      const nested = join(apps, 'backups', MAC_DIRECT_LAUNCHER_NAME);
+      const otherApp = join(apps, 'Other.app');
+      const directory = join(home, 'Documents', 'files');
+      const linkedDir = join(apps, 'linked');
+      for (const path of [owned, outside, nested, otherApp]) {
+        mkdirSync(join(path, 'Contents', 'Resources'), { recursive: true });
+        writeFileSync(join(path, 'Contents', 'Resources', '.agy-powertools-launcher'), MAC_DIRECT_LAUNCHER_BUNDLE_ID);
+      }
+      mkdirSync(directory);
+      symlinkSync(join(home, 'Documents'), linkedDir, 'junction');
+      mkdirSync(dataDir);
+      const stateFile = join(dataDir, 'launcher-state.json');
+      const survivors = [outside, nested, otherApp, directory, linkedDir, join(linkedDir, MAC_DIRECT_LAUNCHER_NAME)];
+      const writeState = () => writeFileSync(stateFile, JSON.stringify({ macApps: [null, 42, ...survivors], macDirectLauncherAppPath: outside }));
+      const run = () => (operation({ home, dataDir, platform: 'darwin', sandbox: true }));
+      writeState();
+      const result = run();
+      assert.deepEqual(result.removedLegacyMacApps ?? result.restored, [owned]);
+      assert.equal(existsSync(owned), false);
+      for (const path of survivors) assert.equal(existsSync(path), true, path);
+
+      writeState();
+      symlinkSync(outside, owned, 'junction');
+      const linked = run();
+      assert.deepEqual(linked.removedLegacyMacApps ?? linked.restored, []);
+      assert.equal(existsSync(owned), true);
+      assert.equal(existsSync(outside), true);
+
+      rmSync(owned, { recursive: true });
+      mkdirSync(owned);
+      writeState();
+      const unowned = run();
+      assert.deepEqual(unowned.removedLegacyMacApps ?? unowned.restored, []);
+      assert.equal(existsSync(owned), true);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Windows default open blocks runnable paths with trailing dots, spaces and NTFS streams', async () => {
+  const paths = ['file.exe.', 'file.BAT ', 'file.cmd. .', 'file.exe::$DATA', 'document.txt:stream', 'document.txt:stream:$DATA'];
+  for (const path of paths) {
+    assert.equal(isWindowsRunnableFile(`C:/Folder/${path}`), true, path);
+    await assert.rejects(() => openLocalFile(`file:///C:/Folder/${encodeURIComponent(path)}`, {
+      platform: 'win32',
+      exists: () => true,
+      stat: () => ({ isDirectory: () => false }),
+      spawnProcess() { assert.fail('must not spawn'); }
+    }), /可能直接执行/);
+  }
+  for (const path of ['C:/Folder/document.txt', 'C:/Folder/document.txt. ', 'C:document.txt', '\\\\?\\C:\\Folder\\document.txt']) {
+    assert.equal(isWindowsRunnableFile(path), false, path);
+  }
+});
+
+test('Windows batch editor quotes both paths and preserves the argument through cmd.exe', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-editor-spaces-'));
+  try {
+    const bin = join(root, 'Editor Bin');
+    const file = join(root, 'Target File.txt');
+    mkdirSync(bin);
+    writeFileSync(file, '');
+    for (const ext of ['cmd', 'bat']) {
+      const editor = join(bin, `code.${ext}`);
+      const received = join(bin, 'received.txt');
+      writeFileSync(editor, '@echo off\r\n> "%~dp0received.txt" echo(%~1\r\n');
+      let calls = 0;
+      await openFileWithApp(pathToFileURL(file).href, 'vscode', {
+        home: root, platform: 'win32', env: { ...process.env, PATH: bin },
+        exists: path => path === editor || path === file,
+        spawnProcess(command, args, options) {
+          calls += 1;
+          assert.deepEqual(args, ['/d', '/s', '/c', `""${editor}" "${file}""`]);
+          assert.equal(options.windowsVerbatimArguments, true);
+          if (process.platform === 'win32') {
+            const child = spawnSync(command, args, { ...options, detached: false });
+            assert.ifError(child.error);
+            assert.equal(child.status, 0);
+            assert.equal(readFileSync(received, 'utf8').trim(), file);
+          }
+        }
+      });
+      assert.equal(calls, 1);
+      rmSync(editor);
+      rmSync(received, { force: true });
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -204,6 +309,7 @@ test('executable discovery, post-update prompt guards, and relaunch scheduling p
       dataDir,
       home: root,
       platform: 'win32',
+      useExplorerCmd: false,
       env: { ANTIGRAVITY_AGENTAPI_EXE: lsExe, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5000', ELECTRON_RUN_AS_NODE: '1' },
       spawnProcess(cmd, args, opts) { spawned.push({ cmd, args, opts }); return { unref() {} }; }
     });
@@ -1192,7 +1298,7 @@ test('Windows relaunch uses AV-clean static explorer-cmd / node-worker architect
     mkdirSync(join(root, 'AppData', 'Roaming', 'Antigravity'), { recursive: true });
     writeFileSync(appStoragePath, JSON.stringify({ 'agy.onboarding.lastLoginUsername': 'old@example.com', 'agy.onboarding.lastLoginIsGcpTos': 'false' }));
 
-    // 1. Standard plugin_data dir -> explorer.exe launches static shipped scripts/relaunch-antigravity.cmd (Job Object escape, zero PowerShell/.lnk)
+    // 1. Standard plugin_data dir -> explorer.exe launches static scripts/relaunch-antigravity.cmd (Job Object escape, zero VBScript/PowerShell)
     const stdSpawned = [];
     const stdRes = scheduleRelaunchWithDebugPort({
       dataDir: stdDataDir,
@@ -1210,6 +1316,13 @@ test('Windows relaunch uses AV-clean static explorer-cmd / node-worker architect
     assert.equal(stdSpawned.length, 1);
     assert.match(stdSpawned[0].cmd, /explorer\.exe$/i);
     assert.ok(stdSpawned[0].args[0].endsWith('relaunch-antigravity.cmd'));
+    assert.equal(stdRes.retryLaunch(), 'node-worker');
+    assert.equal(stdSpawned[1].cmd, process.execPath);
+    assert.ok(stdSpawned[1].args[0].endsWith('relaunch-worker.mjs'));
+    assert.equal(stdSpawned[1].args[1], stdRes.jobPath);
+    assert.equal(stdSpawned[1].opts.env.ELECTRON_RUN_AS_NODE, '1');
+    assert.equal(stdRes.retryLaunch(), '');
+    assert.equal(stdSpawned.some(s => /wscript/i.test(s.cmd) || s.args.some(a => /\.vbs$/i.test(String(a)))), false);
     assert.equal(existsSync(join(stdDataDir, 'relaunch-antigravity.ps1')), false);
     assert.equal(existsSync(join(stdDataDir, 'relaunch-antigravity.lnk')), false);
     assert.equal(existsSync(join(stdDataDir, 'relaunch-antigravity.ack')), false);
@@ -1233,7 +1346,23 @@ test('Windows relaunch uses AV-clean static explorer-cmd / node-worker architect
       appStoragePath
     });
 
-    // 2. Custom dataDir -> spawns static scripts/relaunch-worker.mjs directly via node-worker (still zero PowerShell/.lnk)
+    // 1b. Explicit useExplorerCmd: false skips explorer-cmd and goes straight to node-worker
+    const directWorkerSpawned = [];
+    const directWorkerRes = scheduleRelaunchWithDebugPort({
+      dataDir: stdDataDir,
+      home: root,
+      platform: 'win32',
+      useExplorerCmd: false,
+      env: { LOCALAPPDATA: join(root, 'AppData', 'Local') },
+      spawnProcess(cmd, args, opts) { directWorkerSpawned.push({ cmd, args, opts }); return { unref() {} }; }
+    });
+    assert.equal(directWorkerRes.launchMethod, 'node-worker');
+    assert.equal(directWorkerRes.retryLaunch, undefined);
+    assert.equal(directWorkerSpawned.length, 1);
+    assert.equal(directWorkerSpawned[0].cmd, process.execPath);
+    assert.ok(directWorkerSpawned[0].args[0].endsWith('relaunch-worker.mjs'));
+
+    // 2. Custom dataDir -> direct node-worker (no PowerShell/.lnk/wscript/.vbs)
     const customDataDir = join(root, 'custom-data');
     mkdirSync(customDataDir, { recursive: true });
     const customSpawned = [];
@@ -1245,11 +1374,13 @@ test('Windows relaunch uses AV-clean static explorer-cmd / node-worker architect
       spawnProcess(cmd, args, opts) { customSpawned.push({ cmd, args, opts }); return { unref() {} }; }
     });
     assert.equal(customRes.launchMethod, 'node-worker');
+    assert.equal(customRes.retryLaunch, undefined);
+    assert.equal(customSpawned.length, 1);
     assert.equal(customSpawned[0].cmd, process.execPath);
     assert.ok(customSpawned[0].args[0].endsWith('relaunch-worker.mjs'));
     assert.equal(customSpawned[0].args[1], customRes.jobPath);
     assert.equal(customSpawned[0].opts.env.ELECTRON_RUN_AS_NODE, '1');
-    assert.equal(/powershell/i.test(customSpawned[0].cmd), false);
+    assert.equal(/powershell|wscript/i.test(customSpawned[0].cmd), false);
 
     // 3. POSIX macOS/Linux relaunch still injects post-exit onboarding sync safely via env vars
     const linExe = join(root, 'antigravity-lin');
@@ -1517,7 +1648,9 @@ test('shouldAutoRelaunchProxy handles unmanaged external proxy conflicts, ready 
 
     // Issue #97: scheduleRelaunchWithDebugPort writes sanitized credentialSwitch & clearScopePath into relaunch-job.json
     const winExe = fakeWinExe;
-    const scopePath = join(root, 'AppData', 'Roaming', 'Antigravity', 'credential-user-scope');
+    const scopeProfile = join(root, 'AppData', 'Roaming', 'Antigravity');
+    mkdirSync(scopeProfile, { recursive: true });
+    const scopePath = join(scopeProfile, 'credential-user-scope');
     const res = scheduleRelaunchWithDebugPort({
       dataDir,
       home: root,
@@ -1529,7 +1662,7 @@ test('shouldAutoRelaunchProxy handles unmanaged external proxy conflicts, ready 
     });
     const job = JSON.parse(readFileSync(res.jobPath, 'utf8'));
     assert.deepEqual(job.credentialSwitch, { accountId: 'acct-b', expectedEmail: 'beta@example.com' });
-    assert.equal(job.clearScopePath, scopePath);
+    assert.equal(job.clearScopePath, join(realpathSync.native(scopeProfile), 'credential-user-scope'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1975,7 +2108,7 @@ test('verifyRelaunchStarted fails immediately on ack.state === "failed" or ack.o
 
     // 1. ack.state === 'failed' with explicit reason fails immediately, deletes stale job, clears lastRelaunchAt without setting lastRelaunchBlockedAt
     writeFileSync(stateFile, JSON.stringify({ lastRelaunchAt: 1_760_000_000_000, keepField: 'ok' }));
-    writeFileSync(jobPath, '{"format":1}');
+    writeFileSync(jobPath, JSON.stringify({ format: 1, nonce: nonce1 }));
     writeFileSync(ackPath, JSON.stringify({ nonce: nonce1, pid: 77111, state: 'failed', reason: 'switch-cancelled', at: Date.now() }));
     const res1 = await verifyRelaunchStarted(
       { scheduled: true, jobPath, ackPath, nonce: nonce1, target: 'C:\\Antigravity.exe' },
@@ -1995,7 +2128,7 @@ test('verifyRelaunchStarted fails immediately on ack.state === "failed" or ack.o
     // 2. ack.ok === false (e.g. elevated-process-running) also fails immediately
     const nonce2 = 'bbbb2222-cccc-3333-dddd-4444eeee5555';
     writeFileSync(stateFile, JSON.stringify({ lastRelaunchAt: 1_760_000_100_000 }));
-    writeFileSync(jobPath, '{"format":1}');
+    writeFileSync(jobPath, JSON.stringify({ format: 1, nonce: nonce2 }));
     writeFileSync(ackPath, JSON.stringify({ nonce: nonce2, pid: 77222, state: 'launched', ok: false, reason: 'elevated-process-running', at: Date.now() }));
     const res2 = await verifyRelaunchStarted(
       { scheduled: true, jobPath, ackPath, nonce: nonce2, target: 'C:\\Antigravity.exe' },
@@ -2010,7 +2143,7 @@ test('verifyRelaunchStarted fails immediately on ack.state === "failed" or ack.o
 
     // 3. ack.state === 'failed' without reason defaults to 'relaunch-failed'
     const nonce3 = 'cccc3333-dddd-4444-eeee-5555ffff6666';
-    writeFileSync(jobPath, '{"format":1}');
+    writeFileSync(jobPath, JSON.stringify({ format: 1, nonce: nonce3 }));
     writeFileSync(ackPath, JSON.stringify({ nonce: nonce3, pid: 77333, state: 'failed', at: Date.now() }));
     const res3 = await verifyRelaunchStarted(
       { scheduled: true, jobPath, ackPath, nonce: nonce3, target: 'C:\\Antigravity.exe' },
@@ -2091,22 +2224,14 @@ test('scheduleRelaunchWithDebugPort forwards expectedHash, switchId, and canonic
     assert.equal(job2.onboardingSync.appStoragePath, join(canonicalProfile, 'app_storage.json'));
     assert.deepEqual(validateRelaunchJob(job2, { jobPath: res2.jobPath }), { valid: true });
 
-    // Invalid expectedHash or switchId fails closed (omits credentialSwitch instead of downgrading checks)
-    const resBad = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'win32',
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local'), APPDATA: join(root, 'AppData', 'Roaming') },
-      credentialSwitch: {
-        accountId: 'acct-bob',
-        expectedEmail: 'bob@example.com',
-        expectedHash: 'not-valid-hash!',
-        switchId: 'bad-uuid'
-      },
-      spawnProcess() { return { unref() {} }; }
-    });
-    const jobBad = JSON.parse(readFileSync(resBad.jobPath, 'utf8'));
-    assert.equal(jobBad.credentialSwitch, undefined);
+    // An invalid switch must not become a credential-free relaunch.
+    for (const invalid of [{ expectedHash: 'not-valid-hash' }, { expectedHash: '' }, { switchId: 'bad-uuid' }]) {
+      assert.throws(() => scheduleRelaunchWithDebugPort({
+        dataDir, home: root, platform: 'win32', execPath: winExe, profileDir,
+        credentialSwitch: { accountId: 'acct-bob', expectedEmail: 'bob@example.com', expectedHash, switchId, ...invalid },
+        spawnProcess() { assert.fail('invalid switch reached the launcher'); }
+      }), /invalid-credential-switch/);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -2435,5 +2560,165 @@ test('Issue #151: startSidecarWebUi maps RATE_LIMITED to HTTP 429 and renderAuxP
     assert.ok(html.includes('updateFeedback.textContent = t.rateLimited;'));
   } finally {
     await close();
+  }
+});
+
+test('Windows relaunch pairs physical profile and plugin data paths with their Junction aliases', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-junction-relaunch-'));
+  try {
+    const gemini = join(root, 'moved-gemini');
+    const dataDir = join(gemini, 'antigravity', 'plugin_data', 'agy-powertools');
+    const profileDir = join(root, 'profile');
+    const alias = join(root, 'profile-alias');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(profileDir);
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    symlinkSync(gemini, join(root, '.gemini'), linkType);
+    symlinkSync(profileDir, alias, linkType);
+    const exe = join(root, 'Antigravity.exe');
+    const agentDir = join(root, 'resources', 'app', 'bin', 'arm64');
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(exe, '');
+    const env = { ANTIGRAVITY_AGENTAPI_EXE: join(agentDir, 'language_server_windows_arm64.exe') };
+    const launches = [];
+    const opts = {
+      platform: 'win32', dataDir, home: root, env, execPath: process.execPath, profileDir,
+      credentialSwitch: { accountId: 'acct-target', expectedEmail: 'target@example.test', expectedHash: 'ABCDEF123456', switchId: '11111111-2222-4333-8444-555555555555' },
+      clearScopePath: join(alias, 'credential-user-scope'),
+      spawnProcess(cmd, args, opts) {
+        const child = new EventEmitter();
+        child.unref = () => {};
+        launches.push({ cmd, args, opts, child });
+        return child;
+      }
+    };
+    const scheduled = scheduleRelaunchWithDebugPort(opts);
+    assert.equal(scheduled.target, exe);
+    assert.equal(scheduled.launchMethod, 'explorer-cmd');
+    assert.match(launches[0].cmd, /explorer\.exe$/i);
+    assert.ok(launches[0].args[0].endsWith('relaunch-antigravity.cmd'));
+    const job = JSON.parse(readFileSync(scheduled.jobPath, 'utf8'));
+    assert.equal(job.clearScopePath, join(realpathSync.native(profileDir), 'credential-user-scope'));
+    assert.equal(job.ackPath, join(realpathSync.native(dataDir), 'relaunch-ack.json'));
+    assert.throws(() => scheduleRelaunchWithDebugPort({ ...opts, clearScopePath: join(root, 'credential-user-scope') }), /invalid-switch/);
+    assert.equal(launches.length, 1);
+    launches[0].child.emit('error', Object.assign(new Error('not found'), { code: 'ENOENT' }));
+    let attempts = 0;
+    const verified = await verifyRelaunchStarted(scheduled, {
+      dataDir,
+      waitForAck: ({ nonce }) => {
+        assert.equal(nonce, scheduled.nonce);
+        assert.equal(JSON.parse(readFileSync(scheduled.jobPath, 'utf8')).nonce, nonce);
+        return ++attempts === 2 ? { nonce, state: 'ready' } : null;
+      }
+    });
+    assert.equal(verified.scheduled, true);
+    assert.equal(verified.launchMethod, 'node-worker');
+    assert.equal(launches.length, 2);
+    assert.equal(launches[1].cmd, process.execPath);
+    assert.ok(launches[1].args[0].endsWith('relaunch-worker.mjs'));
+    assert.equal(launches[1].args.at(-1), scheduled.jobPath);
+    assert.equal(launches.some(l => /wscript/i.test(l.cmd) || l.args.some(a => /\.vbs$/i.test(String(a)))), false);
+    writeFileSync(join(dataDir, 'accounts.json'), JSON.stringify({ pendingSwitch: { switchId: job.credentialSwitch.switchId, atMs: Date.now() } }));
+    writeFileSync(job.ackPath, JSON.stringify({ appliedSwitchId: job.credentialSwitch.switchId }));
+    const blockedProxy = scheduleRelaunchWithDebugPort({ ...opts, credentialSwitch: null, clearScopePath: '' });
+    assert.equal(blockedProxy.reason, 'account-switch-pending');
+    assert.equal(launches.length, 2);
+    assert.equal(JSON.parse(readFileSync(job.ackPath, 'utf8')).appliedSwitchId, job.credentialSwitch.switchId);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Windows relaunch uses clean non-VBS explorer-cmd -> node-worker chain with zero VBScript or wscript dependencies', async () => {
+  const launcherModule = await import('../lib/launcher.mjs');
+  assert.equal('inspectWindowsVbsAssociation' in launcherModule, false);
+  assert.equal(existsSync(join(process.cwd(), 'scripts', 'relaunch-antigravity.vbs')), false);
+
+  const root = mkdtempSync(join(tmpdir(), 'agy-non-vbs-relaunch-'));
+  try {
+    const stdDataDir = join(root, '.gemini', 'antigravity', 'plugin_data', 'agy-powertools');
+    const customDataDir = join(root, 'custom-data');
+    const exeDir = join(root, 'AppData', 'Local', 'Programs', 'antigravity');
+    mkdirSync(stdDataDir, { recursive: true });
+    mkdirSync(customDataDir, { recursive: true });
+    mkdirSync(exeDir, { recursive: true });
+    writeFileSync(join(exeDir, 'Antigravity.exe'), '');
+    const env = { LOCALAPPDATA: join(root, 'AppData', 'Local') };
+
+    // 1. Standard dataDir: explorer-cmd (Job Object escape) -> node-worker fallback -> exhausted
+    const stdSpawns = [];
+    const stdRes = scheduleRelaunchWithDebugPort({
+      dataDir: stdDataDir,
+      home: root,
+      platform: 'win32',
+      env,
+      spawnProcess(cmd, args, opts) { stdSpawns.push({ cmd, args, opts }); return { unref() {} }; }
+    });
+    assert.equal(stdRes.scheduled, true);
+    assert.equal(stdRes.launchMethod, 'explorer-cmd');
+    assert.match(stdSpawns[0].cmd, /explorer\.exe$/i);
+    assert.ok(stdSpawns[0].args[0].endsWith('relaunch-antigravity.cmd'));
+    assert.equal(stdRes.retryLaunch(), 'node-worker');
+    assert.equal(stdSpawns[1].cmd, process.execPath);
+    assert.ok(stdSpawns[1].args[0].endsWith('relaunch-worker.mjs'));
+    assert.equal(stdSpawns[1].args[1], stdRes.jobPath);
+    assert.equal(stdRes.retryLaunch(), '');
+    assert.equal(stdSpawns.some(s => /wscript|powershell/i.test(s.cmd) || s.args.some(a => /\.vbs$/i.test(String(a)))), false);
+
+    // 2. Custom dataDir -> goes straight to node-worker (no retryLaunch)
+    const customSpawns = [];
+    const customRes = scheduleRelaunchWithDebugPort({
+      dataDir: customDataDir,
+      home: root,
+      platform: 'win32',
+      env,
+      spawnProcess(cmd, args, opts) { customSpawns.push({ cmd, args, opts }); return { unref() {} }; }
+    });
+    assert.equal(customRes.launchMethod, 'node-worker');
+    assert.equal(customRes.retryLaunch, undefined);
+    assert.equal(customSpawns.length, 1);
+    assert.equal(customSpawns[0].cmd, process.execPath);
+    assert.ok(customSpawns[0].args[0].endsWith('relaunch-worker.mjs'));
+
+    // 3. Plugin dir containing "%" skips explorer-cmd safely and falls back directly to node-worker
+    const percentPlugin = join(root, '100%plugin');
+    mkdirSync(join(percentPlugin, 'scripts'), { recursive: true });
+    writeFileSync(join(percentPlugin, 'scripts', 'relaunch-antigravity.cmd'), '@echo off\r\n');
+    writeFileSync(join(percentPlugin, 'scripts', 'relaunch-worker.mjs'), '');
+    const unsafeSpawns = [];
+    const unsafeRes = scheduleRelaunchWithDebugPort({
+      dataDir: stdDataDir,
+      home: root,
+      platform: 'win32',
+      env,
+      pluginDir: percentPlugin,
+      spawnProcess(cmd, args, opts) { unsafeSpawns.push({ cmd, args, opts }); return { unref() {} }; }
+    });
+    assert.equal(unsafeRes.launchMethod, 'node-worker');
+    assert.equal(unsafeRes.retryLaunch, undefined);
+    assert.equal(unsafeSpawns.length, 1);
+
+    // 4. verifyRelaunchStarted marks relaunch-blocked cleanly if both explorer-cmd and node-worker miss ACK
+    const blockedSpawns = [];
+    const blockedSched = scheduleRelaunchWithDebugPort({
+      dataDir: stdDataDir,
+      home: root,
+      platform: 'win32',
+      env,
+      spawnProcess(cmd, args, opts) { blockedSpawns.push({ cmd, args, opts }); return { unref() {} }; }
+    });
+    const blockedRes = await verifyRelaunchStarted(blockedSched, {
+      dataDir: stdDataDir,
+      waitForAck: async () => null
+    });
+    assert.equal(blockedRes.scheduled, false);
+    assert.equal(blockedRes.confirmed, false);
+    assert.equal(blockedRes.manualRestartRequired, true);
+    assert.equal(blockedRes.reason, 'relaunch-blocked');
+    assert.equal(blockedSpawns.length, 2);
+    assert.equal(existsSync(blockedSched.jobPath), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

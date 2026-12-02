@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   buildCodexChildEnv,
   buildCodexResumeCommand,
@@ -13,9 +14,13 @@ import {
   CODEX_BINARY_CACHE_TTL_MS,
   CODEX_MODELS_CACHE_TTL_MS,
   detectCodexBinary,
+  inferContextWindowLimit,
   listCodexModels,
   normalizeCodexModelEntry,
   readCodexConfigDefaults,
+  readCodexDesktopEnabledEfforts,
+  readCodexModelsCache,
+  readCodexRolloutContext,
   runCodexExec
 } from '../lib/codex-bridge.mjs';
 
@@ -173,6 +178,213 @@ test('detectCodexBinary probes PATH, MSIX, LOCALAPPDATA, macOS/Linux paths, enfo
   assert.equal(linuxRes.fromPath, true);
 });
 
+test('detectCodexBinary resolves native codex.exe from Windows npm shims and APPDATA\\npm fallback without spawning .cmd shims', async () => {
+  clearCodexCaches();
+  const npmPrefix = 'D:\\npm-global';
+  const nestedX64Exe = join(
+    npmPrefix,
+    'node_modules',
+    '@openai',
+    'codex',
+    'node_modules',
+    '@openai',
+    'codex-win32-x64',
+    'vendor',
+    'x86_64-pc-windows-msvc',
+    'bin',
+    'codex.exe'
+  );
+  const probedCommands = [];
+  const shimRes = await detectCodexBinary({
+    force: true,
+    platform: 'win32',
+    arch: 'x64',
+    home: 'C:\\FakeHome',
+    env: { LOCALAPPDATA: 'C:\\FakeLocal', APPDATA: 'C:\\FakeRoaming', PATH: npmPrefix },
+    existsFn: p => p === nestedX64Exe || p === join('C:\\FakeHome', '.codex'),
+    execFn: async (cmd, args) => {
+      probedCommands.push(cmd);
+      if (cmd === 'where.exe') {
+        return { ok: true, exitCode: 0, stdout: `${npmPrefix}\\codex\r\n${npmPrefix}\\codex.cmd\r\n`, stderr: '' };
+      }
+      if (cmd === nestedX64Exe && args[0] === '--version') {
+        return { ok: true, exitCode: 0, stdout: 'codex-cli 0.171.0\n', stderr: '' };
+      }
+      return { ok: false, exitCode: 1, stdout: '', stderr: '' };
+    }
+  });
+  assert.equal(shimRes.available, true);
+  assert.equal(shimRes.path, nestedX64Exe);
+  assert.equal(shimRes.version, '0.171.0');
+  assert.equal(shimRes.source, 'codex-cli');
+  assert.equal(shimRes.fromPath, true);
+  assert.equal(shimRes.hasCodexHome, true);
+  assert.equal(probedCommands.includes(`${npmPrefix}\\codex`), false);
+  assert.equal(probedCommands.includes(`${npmPrefix}\\codex.cmd`), false);
+  assert.equal(probedCommands.includes('powershell.exe'), false);
+
+  // Fallback to %APPDATA%\npm when where.exe finds nothing (hoisted arm64 layout)
+  const hoistedArmExe = join(
+    'C:\\FakeRoaming',
+    'npm',
+    'node_modules',
+    '@openai',
+    'codex-win32-arm64',
+    'vendor',
+    'aarch64-pc-windows-msvc',
+    'bin',
+    'codex.exe'
+  );
+  const appDataRes = await detectCodexBinary({
+    force: true,
+    platform: 'win32',
+    arch: 'arm64',
+    home: 'C:\\FakeHome',
+    env: { LOCALAPPDATA: 'C:\\FakeLocal', APPDATA: 'C:\\FakeRoaming', PATH: 'C:\\Windows\\System32' },
+    existsFn: p => p === hoistedArmExe,
+    execFn: async (cmd, args) => {
+      if (cmd === hoistedArmExe && args[0] === '--version') {
+        return { ok: true, exitCode: 0, stdout: 'codex-cli 0.172.0\n', stderr: '' };
+      }
+      return { ok: false, exitCode: 1, stdout: '', stderr: '' };
+    }
+  });
+  assert.equal(appDataRes.available, true);
+  assert.equal(appDataRes.path, hoistedArmExe);
+  assert.equal(appDataRes.version, '0.172.0');
+  assert.equal(appDataRes.source, 'codex-cli');
+  assert.equal(appDataRes.fromPath, false);
+
+  // Legacy @openai/codex/vendor/<triple>/bin/codex.exe layout from PATH shim
+  const legacyX64Exe = join(
+    npmPrefix,
+    'node_modules',
+    '@openai',
+    'codex',
+    'vendor',
+    'x86_64-pc-windows-msvc',
+    'bin',
+    'codex.exe'
+  );
+  const legacyRes = await detectCodexBinary({
+    force: true,
+    platform: 'win32',
+    arch: 'x64',
+    home: 'C:\\FakeHome',
+    env: { LOCALAPPDATA: 'C:\\FakeLocal', APPDATA: 'C:\\FakeRoaming', PATH: npmPrefix },
+    existsFn: p => p === legacyX64Exe,
+    execFn: async (cmd, args) => {
+      if (cmd === 'where.exe') {
+        return { ok: true, exitCode: 0, stdout: `${npmPrefix}\\codex.cmd\r\n`, stderr: '' };
+      }
+      if (cmd === legacyX64Exe && args[0] === '--version') {
+        return { ok: true, exitCode: 0, stdout: 'codex-cli 0.160.0\n', stderr: '' };
+      }
+      return { ok: false, exitCode: 1, stdout: '', stderr: '' };
+    }
+  });
+  assert.equal(legacyRes.available, true);
+  assert.equal(legacyRes.path, legacyX64Exe);
+  assert.equal(legacyRes.version, '0.160.0');
+  assert.equal(legacyRes.source, 'codex-cli');
+  assert.equal(legacyRes.fromPath, true);
+});
+
+test('detectCodexBinary and listCodexModels surface an actionable status when Windows Store OpenAI.Codex fails with EACCES/Access is denied', async () => {
+  clearCodexCaches();
+  const msixInstall = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0';
+  const msixExe = join(msixInstall, 'app', 'resources', 'codex.exe');
+
+  // 1. Only Microsoft Store OpenAI.Codex is found and spawn emits EACCES
+  const blockedModels = await listCodexModels({
+    force: true,
+    platform: 'win32',
+    arch: 'x64',
+    home: 'C:\\FakeHome',
+    env: { LOCALAPPDATA: 'C:\\FakeLocal', APPDATA: 'C:\\FakeRoaming', PATH: 'C:\\Windows\\System32' },
+    existsFn: p => p === msixExe || p === join('C:\\FakeHome', '.codex'),
+    spawnFn: cmd => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.exitCode = null;
+      child.killed = false;
+      child.kill = () => { child.killed = true; };
+      queueMicrotask(() => {
+        if (cmd === 'where.exe') {
+          child.exitCode = 1;
+          child.emit('close', 1);
+          return;
+        }
+        if (cmd === 'powershell.exe') {
+          child.stdout.end(`${msixInstall}\r\n`);
+          child.stderr.end();
+          child.exitCode = 0;
+          child.emit('close', 0);
+          return;
+        }
+        if (cmd === msixExe) {
+          const err = new Error(`spawn ${msixExe} EACCES`);
+          err.code = 'EACCES';
+          child.emit('error', err);
+          return;
+        }
+        child.exitCode = 1;
+        child.emit('close', 1);
+      });
+      return child;
+    }
+  });
+  assert.equal(blockedModels.available, false);
+  assert.equal(blockedModels.catalogSource, '');
+  assert.equal(blockedModels.hasCodexHome, true);
+  assert.equal(blockedModels.statusCode, 'windows-store-access-denied');
+  assert.equal(blockedModels.blockedPath, msixExe);
+  assert.match(blockedModels.statusMessage, /WindowsApps/i);
+  assert.match(blockedModels.statusMessage, /npm install -g @openai\/codex/i);
+
+  // 2. Store OpenAI.Codex fails with "Access is denied" in stderr, but %APPDATA%\npm has working native codex.exe
+  const appDataExe = join(
+    'C:\\FakeRoaming',
+    'npm',
+    'node_modules',
+    '@openai',
+    'codex',
+    'node_modules',
+    '@openai',
+    'codex-win32-x64',
+    'vendor',
+    'x86_64-pc-windows-msvc',
+    'bin',
+    'codex.exe'
+  );
+  const recovered = await detectCodexBinary({
+    force: true,
+    platform: 'win32',
+    arch: 'x64',
+    home: 'C:\\FakeHome',
+    env: { LOCALAPPDATA: 'C:\\FakeLocal', APPDATA: 'C:\\FakeRoaming', PATH: 'C:\\Windows\\System32' },
+    existsFn: p => p === msixExe || p === appDataExe,
+    execFn: async (cmd, args) => {
+      if (cmd === 'where.exe') return { ok: false, exitCode: 1, stdout: '', stderr: '' };
+      if (cmd === 'powershell.exe') return { ok: true, exitCode: 0, stdout: `${msixInstall}\r\n`, stderr: '' };
+      if (cmd === msixExe && args[0] === '--version') {
+        return { ok: false, exitCode: 1, stdout: '', stderr: "Program 'codex.exe' failed to run: Access is denied" };
+      }
+      if (cmd === appDataExe && args[0] === '--version') {
+        return { ok: true, exitCode: 0, stdout: 'codex-cli 0.171.0\n', stderr: '' };
+      }
+      return { ok: false, exitCode: 1, stdout: '', stderr: '' };
+    }
+  });
+  assert.equal(recovered.available, true);
+  assert.equal(recovered.path, appDataExe);
+  assert.equal(recovered.source, 'codex-cli');
+  assert.equal(recovered.statusCode, undefined);
+  assert.equal(recovered.statusMessage, undefined);
+  assert.equal(recovered.blockedPath, undefined);
+});
+
 test('readCodexConfigDefaults reads only top-level model, model_reasoning_effort, and model_context_window before any [section]', () => {
   const sampleToml = [
     '# Codex config',
@@ -208,7 +420,118 @@ test('readCodexConfigDefaults reads only top-level model, model_reasoning_effort
   assert.equal(JSON.stringify(parsed).includes('secret.example.com'), false);
 });
 
-test('listCodexModels queries app-server JSON-RPC over stdio preserving exact case-sensitive slugs, dynamic reasoning efforts, scrubbed env, and 60s cache', async () => {
+test('readCodexDesktopEnabledEfforts reads the desktop table only and preserves valid single-line efforts', () => {
+  const codexHome = join('custom', 'codex');
+  const opts = {
+    env: { CODEX_HOME: codexHome },
+    existsFn: path => path === join(codexHome, 'config.toml'),
+    readFileFn: () => [
+      '\uFEFFenabled-reasoning-efforts = ["top-level"]',
+      '[desktop.other]',
+      'enabled-reasoning-efforts = ["nested"]',
+      '[desktop] # desktop options',
+      `enabled-reasoning-efforts = ["low", 'high', "low", "with space", 42, ""]`,
+      '[other]',
+      'enabled-reasoning-efforts = ["other"]'
+    ].join('\r\n')
+  };
+  assert.deepEqual(readCodexDesktopEnabledEfforts(opts), ['low', 'high']);
+});
+
+test('readCodexDesktopEnabledEfforts supports multiline arrays and rejects missing, unreadable, or broken values', () => {
+  const opts = { env: {}, existsFn: () => true };
+  for (const close of ['"xhigh", ] # close', '"xhigh",\n] # close']) {
+    const content = [
+      '\uFEFF[desktop]',
+      'enabled-reasoning-efforts = [ # open',
+      '  "low", # a comment with a ] and ,',
+      '  "invalid,]#effort",',
+      "  'low',",
+      close
+    ].join('\n');
+    assert.deepEqual(readCodexDesktopEnabledEfforts({ ...opts, readFileFn: () => content }), ['low', 'xhigh']);
+  }
+
+  for (const content of [
+    '[other]\nenabled-reasoning-efforts = ["high"]',
+    '[desktop]\nenabled-reasoning-efforts = "high"',
+    '[desktop]\nenabled-reasoning-efforts = ["low" "high"]',
+    '[desktop]\nenabled-reasoning-efforts = ["low\n"]',
+    '[desktop]\nenabled-reasoning-efforts = [\n"low",\n[other]\n"high"]'
+  ]) {
+    assert.deepEqual(readCodexDesktopEnabledEfforts({ ...opts, readFileFn: () => content }), []);
+  }
+  assert.deepEqual(readCodexDesktopEnabledEfforts({ ...opts, existsFn: () => false }), []);
+  assert.deepEqual(readCodexDesktopEnabledEfforts({
+    ...opts,
+    readFileFn: () => { throw new Error('unreadable'); }
+  }), []);
+});
+
+test('readCodexModelsCache normalizes all supported JSON shapes and filters hidden and duplicate entries', () => {
+  const entries = [
+    null,
+    { slug: 'hidden-flag', hidden: true },
+    { slug: 'hidden-by-visibility', visibility: 'hide' },
+    { slug: 'also-hidden', visibility: 'hidden' },
+    { slug: 'Custom', display_name: 'First', visibility: 'list' },
+    { id: 'Custom', displayName: 'Duplicate' },
+    { model: 'custom' },
+    { slug: '-invalid' }
+  ];
+  const opts = { env: {}, existsFn: () => true };
+  for (const data of [{ models: entries }, { data: entries }, entries]) {
+    const result = readCodexModelsCache({ ...opts, readFileFn: () => JSON.stringify(data) });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.models.map(m => [m.model, m.displayName]), [['Custom', 'First'], ['custom', 'custom']]);
+  }
+  for (const raw of ['{"models":', '{"models":[]}', '{"models":[{"slug":"hidden","hidden":true}]}']) {
+    assert.deepEqual(readCodexModelsCache({ ...opts, readFileFn: () => raw }), { ok: false, models: [] });
+  }
+});
+
+test('readCodexModelsCache enforces the 4 MiB limit before and after reading', () => {
+  const tmp = makeTempDir('agy-codex-cache-cap-');
+  try {
+    const cachePath = join(tmp.dir, 'models_cache.json');
+    const maxBytes = 4 * 1024 * 1024;
+    const json = '[{"slug":"model"}]';
+    const atLimit = json.padEnd(maxBytes);
+    const overLimit = atLimit + ' ';
+    const empty = { ok: false, models: [] };
+    const opts = { env: { CODEX_HOME: tmp.dir } };
+
+    assert.deepEqual(readCodexModelsCache(opts), empty);
+    writeFileSync(cachePath, atLimit);
+    assert.equal(readCodexModelsCache(opts).ok, true);
+    writeFileSync(cachePath, overLimit);
+    assert.deepEqual(readCodexModelsCache(opts), empty);
+
+    let reads = 0;
+    const readFileFn = () => { reads += 1; return json; };
+    const statFn = path => {
+      assert.equal(path, cachePath);
+      return { size: maxBytes + 1 };
+    };
+    assert.deepEqual(readCodexModelsCache({ ...opts, readFileFn, statFn }), empty);
+    assert.deepEqual(readCodexModelsCache({
+      ...opts,
+      readFileFn,
+      statFn: () => { throw new Error('stat failed'); }
+    }), empty);
+    assert.equal(reads, 0);
+
+    const mockOpts = { ...opts, existsFn: () => true };
+    assert.equal(readCodexModelsCache({ ...mockOpts, readFileFn }).ok, true);
+    assert.deepEqual(readCodexModelsCache({ ...mockOpts, readFileFn: () => overLimit }), empty);
+    const multibyte = JSON.stringify([{ slug: 'model', description: 'é'.repeat(maxBytes / 2) }]);
+    assert.deepEqual(readCodexModelsCache({ ...mockOpts, readFileFn: () => multibyte }), empty);
+  } finally {
+    tmp.clean();
+  }
+});
+
+test('listCodexModels queries app-server JSON-RPC over stdio preserving exact case-sensitive slugs, dynamic reasoning efforts, scrubbed env, and the full cache TTL', async () => {
   clearCodexCaches();
   const tmp = makeTempDir('agy-codex-appserver-');
   try {
@@ -332,6 +655,7 @@ test('listCodexModels queries app-server JSON-RPC over stdio preserving exact ca
     assert.equal(res.available, true);
     assert.equal(res.version, '0.171.0');
     assert.equal(res.source, 'codex-desktop');
+    assert.equal(res.catalogSource, 'app-server');
     assert.equal(res.defaultModel, 'cpa/GPT-6.2-Astra');
     assert.equal(res.defaultEffort, 'ultra');
     assert.equal(res.defaultContextWindow, 500000);
@@ -359,7 +683,7 @@ test('listCodexModels queries app-server JSON-RPC over stdio preserving exact ca
     assert.equal(envRecorded.noColor, '1');
     assert.equal(spawnCount, 1);
 
-    // Cached within 60s
+    // Cached within the full TTL.
     clock += CODEX_MODELS_CACHE_TTL_MS - 1000;
     const cached = await listCodexModels({
       home: tmp.dir,
@@ -369,6 +693,7 @@ test('listCodexModels queries app-server JSON-RPC over stdio preserving exact ca
       detectFn: async () => ({ available: true, path: fakeBin, version: '0.171.0', source: 'codex-desktop', fromPath: false, hasCodexHome: true })
     });
     assert.equal(cached.models.length, 3);
+    assert.equal(cached.catalogSource, 'app-server');
     assert.equal(spawnCount, 1);
 
     // force: true refreshes
@@ -423,9 +748,15 @@ test('listCodexModels falls back to debug models and then config.toml static def
     `, 'utf8');
 
     const fakeBin = join(tmp.dir, 'codex-fallback');
+    const codexHome = join(tmp.dir, '.codex');
+    const env = { ...process.env, CODEX_HOME: codexHome };
+    const cachePath = join(codexHome, 'models_cache.json');
+    mkdirSync(codexHome);
+    writeFileSync(cachePath, JSON.stringify({ models: [{ slug: 'cached-model' }] }));
     const fallbackRes = await listCodexModels({
       force: true,
       home: tmp.dir,
+      env,
       spawnFn: makeFakeSpawnForNodeScript(failingScript, fakeBin),
       detectFn: async () => ({
         available: true,
@@ -438,6 +769,7 @@ test('listCodexModels falls back to debug models and then config.toml static def
     });
 
     assert.equal(fallbackRes.available, true);
+    assert.equal(fallbackRes.catalogSource, 'debug-models');
     assert.equal(fallbackRes.models.length, 1);
     assert.equal(fallbackRes.models[0].model, 'cpa/gpt-6.2-astra');
     assert.equal(fallbackRes.models[0].displayName, 'GPT-6.2-Astra');
@@ -448,18 +780,20 @@ test('listCodexModels falls back to debug models and then config.toml static def
     );
     assert.equal(fallbackRes.models[0].contextWindow, 500000);
 
-    // Both dynamic calls fail -> static fallback from ~/.codex/config.toml
-    mkdirSync(join(tmp.dir, '.codex'), { recursive: true });
-    writeFileSync(
-      join(tmp.dir, '.codex', 'config.toml'),
-      'model = "cpa/Custom-Static-Model"\nmodel_reasoning_effort = "max"\nmodel_context_window = 300000\n',
-      'utf8'
-    );
+    rmSync(cachePath);
+    writeFileSync(join(codexHome, 'config.toml'), [
+      'model = "cpa/Custom-Static-Model"',
+      'model_reasoning_effort = "max"',
+      'model_context_window = 300000',
+      '[desktop]',
+      'enabled-reasoning-efforts = ["low", "max"]'
+    ].join('\n'));
     const deadScript = join(tmp.dir, 'dead.mjs');
     writeFileSync(deadScript, 'process.exit(1);', 'utf8');
     const staticRes = await listCodexModels({
       force: true,
       home: tmp.dir,
+      env,
       spawnFn: makeFakeSpawnForNodeScript(deadScript, fakeBin),
       detectFn: async () => ({
         available: true,
@@ -471,12 +805,94 @@ test('listCodexModels falls back to debug models and then config.toml static def
       })
     });
     assert.equal(staticRes.available, true);
+    assert.equal(staticRes.catalogSource, 'config-toml');
     assert.equal(staticRes.defaultModel, 'cpa/Custom-Static-Model');
     assert.equal(staticRes.defaultEffort, 'max');
     assert.equal(staticRes.defaultContextWindow, 300000);
     assert.equal(staticRes.models.length, 1);
     assert.equal(staticRes.models[0].model, 'cpa/Custom-Static-Model');
     assert.equal(staticRes.models[0].isDefault, true);
+    assert.deepEqual(staticRes.models[0].supportedReasoningEfforts, [
+      { reasoningEffort: 'low', description: '' },
+      { reasoningEffort: 'max', description: '' }
+    ]);
+  } finally {
+    tmp.clean();
+  }
+});
+
+test('listCodexModels refreshes a config fallback after 15s and uses the full TTL for models_cache.json', async () => {
+  clearCodexCaches();
+  const tmp = makeTempDir('agy-codex-local-catalog-');
+  try {
+    const cachePath = join(tmp.dir, 'models_cache.json');
+    writeFileSync(join(tmp.dir, 'config.toml'), [
+      'model = "Custom"',
+      'model_reasoning_effort = "max"',
+      '[desktop]',
+      'enabled-reasoning-efforts = ["low", "high", "low"]'
+    ].join('\n'));
+
+    let clock = 100_000;
+    let appServerCalls = 0;
+    let debugCalls = 0;
+    let statCalls = 0;
+    const opts = {
+      env: { CODEX_HOME: tmp.dir },
+      now: () => clock,
+      detectFn: async () => ({ available: true, path: 'fake-codex' }),
+      spawnFn: () => {
+        appServerCalls += 1;
+        throw new Error('app-server unavailable');
+      },
+      execFn: async (_path, args) => {
+        assert.deepEqual(args, ['debug', 'models']);
+        debugCalls += 1;
+        return { ok: false };
+      },
+      statFn: path => {
+        assert.equal(path, cachePath);
+        statCalls += 1;
+        return statSync(path);
+      }
+    };
+
+    const degraded = await listCodexModels(opts);
+    assert.equal(degraded.catalogSource, 'config-toml');
+    assert.deepEqual(degraded.models[0].supportedReasoningEfforts, [
+      { reasoningEffort: 'max', description: '' },
+      { reasoningEffort: 'low', description: '' },
+      { reasoningEffort: 'high', description: '' }
+    ]);
+    assert.equal(statCalls, 0);
+
+    writeFileSync(cachePath, JSON.stringify({ models: [
+      { slug: 'Custom', supported_reasoning_levels: [{ effort: 'ultra', description: 'From local catalog' }] },
+      { slug: 'Other' }
+    ] }));
+    clock += 14_999;
+    assert.deepEqual(await listCodexModels(opts), degraded);
+    assert.equal(debugCalls, 1);
+
+    clock += 1;
+    const healthy = await listCodexModels(opts);
+    assert.equal(healthy.catalogSource, 'models-cache');
+    assert.deepEqual(healthy.models.map(m => m.model), ['Custom', 'Other']);
+    assert.deepEqual(healthy.models[0].supportedReasoningEfforts, [
+      { reasoningEffort: 'ultra', description: 'From local catalog' }
+    ]);
+    assert.equal(statCalls, 1);
+    assert.equal(appServerCalls, 2);
+    assert.equal(debugCalls, 2);
+
+    rmSync(cachePath);
+    clock += CODEX_MODELS_CACHE_TTL_MS - 1;
+    assert.deepEqual(await listCodexModels(opts), healthy);
+    assert.equal(debugCalls, 2);
+
+    clock += 1;
+    assert.deepEqual(await listCodexModels(opts), degraded);
+    assert.equal(debugCalls, 3);
   } finally {
     tmp.clean();
   }
@@ -773,4 +1189,547 @@ test('runCodexExec streams JSONL events for new and resume runs, preserves exact
   } finally {
     tmp.clean();
   }
+});
+
+test('runCodexExec resume uses rollout delta when turn.completed usage is thread cumulative', async () => {
+  const tmp = makeTempDir('agy-codex-rollout-delta-');
+  try {
+    const home = join(tmp.dir, 'home');
+    const sessionsDir = join(home, '.codex', 'sessions', '2026', '11', '30');
+    mkdirSync(sessionsDir, { recursive: true });
+    const threadId = 'thr_resume_delta';
+    const rolloutPath = join(sessionsDir, `rollout-${threadId}.jsonl`);
+    const tokenEvent = usage => JSON.stringify({
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        info: {
+          last_token_usage: usage,
+          total_token_usage: usage,
+          model_context_window: 10000
+        }
+      }
+    });
+    writeFileSync(rolloutPath, `${tokenEvent({ input_tokens: 1000, cached_input_tokens: 100, output_tokens: 100, total_tokens: 1100 })}\n`, 'utf8');
+
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.exitCode = null;
+    child.killed = false;
+    child.kill = () => { child.killed = true; };
+    child.stdin.end = (_data, _enc, cb) => {
+      writeFileSync(rolloutPath, `${tokenEvent({ input_tokens: 1500, cached_input_tokens: 150, output_tokens: 250, total_tokens: 1750 })}\n`, 'utf8');
+      setImmediate(() => {
+        if (typeof cb === 'function') cb(null);
+        child.stdout.end([
+          { type: 'thread.started', thread_id: threadId },
+          { type: 'agent_message', text: 'Resumed turn complete.' },
+          { type: 'turn.completed', usage: { input_tokens: 1500, cached_input_tokens: 150, output_tokens: 250, total_tokens: 1750 } }
+        ].map(event => JSON.stringify(event)).join('\n') + '\n');
+        child.exitCode = 0;
+        child.emit('close', 0);
+      });
+    };
+
+    let nowCalls = 0;
+    const result = await runCodexExec({
+      binPath: join(tmp.dir, 'codex'),
+      prompt: 'Continue the task',
+      cwd: tmp.dir,
+      sessionId: threadId,
+      home,
+      codexHome: join(home, '.codex'),
+      spawnFn: () => child,
+      now: () => {
+        nowCalls += 1;
+        return nowCalls === 1 ? 0 : 1000;
+      }
+    });
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.usage, {
+      inputTokens: 500,
+      cachedInputTokens: 50,
+      outputTokens: 150,
+      totalTokens: 650
+    });
+    assert.equal(result.speedTps, 150);
+  } finally {
+    tmp.clean();
+  }
+});
+
+test('inferContextWindowLimit resolves prefixed and case-varied model slugs consistently', () => {
+  assert.equal(inferContextWindowLimit('cpa/GPT-6.2-Astra'), 258_400);
+  assert.equal(inferContextWindowLimit('cpa/gpt-6.2-astra'), 258_400);
+  assert.equal(inferContextWindowLimit('CPA/GPT-6.2-ASTRA'), 258_400);
+  assert.equal(inferContextWindowLimit('openai/GPT-5.4'), 258_400);
+  assert.equal(inferContextWindowLimit('cpa/gpt_5_codex'), 258_400);
+  assert.equal(inferContextWindowLimit('codex::cpa/GPT-6.2-Astra'), 258_400);
+  assert.equal(inferContextWindowLimit('gemini-relay::cpa/GPT-6.2-Astra'), 258_400);
+  assert.equal(inferContextWindowLimit('cpa/o3-mini'), 258_400);
+  assert.equal(inferContextWindowLimit('cpa/o4-mini'), 258_400);
+  assert.equal(inferContextWindowLimit('cpa/GPT-4.1'), 1_000_000);
+  assert.equal(inferContextWindowLimit('google/Gemini-2.5-Pro'), 1_000_000);
+  assert.equal(inferContextWindowLimit('anthropic/Claude-Sonnet-4'), 200_000);
+});
+
+test('readCodexRolloutContext scans reverse-chronological sessions, skips null info, handles >256KB tails, and computes exact single-step metrics', () => {
+  const tmp = makeTempDir('agy-codex-rollout-');
+  try {
+    const codexHome = join(tmp.dir, '.codex');
+    const oldDay = join(codexHome, 'sessions', '2026', '11', '28');
+    const newDay = join(codexHome, 'sessions', '2026', '11', '29');
+    mkdirSync(oldDay, { recursive: true });
+    mkdirSync(newDay, { recursive: true });
+
+    const threadId = '019a1234-5678-7abc-def0-123456789abc';
+    const rolloutFile = join(newDay, `rollout-2026-11-29T17-04-00-${threadId}.jsonl`);
+    const fillerLine = JSON.stringify({
+      type: 'response_item',
+      payload: { type: 'message', text: 'x'.repeat(2048) }
+    });
+    // Build >300KB prefix so tail slicing (>256KB) is exercised
+    const lines = [];
+    for (let i = 0; i < 160; i++) lines.push(fillerLine);
+    lines.push(JSON.stringify({
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        info: {
+          total_token_usage: { input_tokens: 60000, cached_input_tokens: 45000, output_tokens: 200, total_tokens: 60200 },
+          last_token_usage: { input_tokens: 60000, cached_input_tokens: 45000, output_tokens: 200, total_tokens: 60200 },
+          model_context_window: 258400
+        }
+      }
+    }));
+    lines.push(JSON.stringify({
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        info: {
+          total_token_usage: { input_tokens: 1103465, cached_input_tokens: 799744, output_tokens: 1679, total_tokens: 1105144 },
+          last_token_usage: { input_tokens: 149663, cached_input_tokens: 141056, output_tokens: 527, reasoning_output_tokens: 28, total_tokens: 150190 },
+          model_context_window: 258400
+        }
+      }
+    }));
+    // Trailing rate-limit-only token_count (info: null) and prose mentioning token_count must be ignored
+    lines.push(JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: null, rate_limits: {} } }));
+    lines.push(JSON.stringify({ type: 'response_item', payload: { type: 'message', text: 'Inspect token_count and model_context_window fields.' } }));
+    writeFileSync(rolloutFile, lines.join('\n') + '\n', 'utf8');
+
+    // Invalid thread IDs and missing threads return null safely
+    assert.equal(readCodexRolloutContext({ threadId: '../escape', codexHome }), null);
+    assert.equal(readCodexRolloutContext({ threadId: 'thr_missing_999', codexHome }), null);
+
+    const parsed = readCodexRolloutContext({ threadId, home: tmp.dir });
+    assert.ok(parsed);
+    assert.equal(parsed.path, rolloutFile);
+    assert.equal(parsed.usedTokens, 149663);
+    assert.equal(parsed.cachedTokens, 141056);
+    assert.equal(parsed.newInputTokens, 8607);
+    assert.equal(parsed.maxTokens, 258400);
+    assert.equal(parsed.usedPercent, 57.9);
+    assert.equal(parsed.cacheHitPercent, 94.2);
+    assert.deepEqual(parsed.totalUsage, {
+      inputTokens: 1103465,
+      cachedInputTokens: 799744,
+      outputTokens: 1679,
+      totalTokens: 1105144
+    });
+
+    // cachedPath fast path works without scanning
+    const viaCached = readCodexRolloutContext({ threadId, codexHome: join(tmp.dir, 'nonexistent'), cachedPath: rolloutFile });
+    assert.equal(viaCached.usedTokens, 149663);
+    assert.equal(viaCached.maxTokens, 258400);
+
+    // Wide tail fallback: >256KB tool output after the last token_count event still resolves cleanly
+    const wideThreadId = 'thr_wide_tail_001';
+    const wideFile = join(newDay, `rollout-2026-11-29T17-05-00-${wideThreadId}.jsonl`);
+    const wideLines = [
+      JSON.stringify({
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          info: {
+            total_token_usage: { input_tokens: 210000, cached_input_tokens: 180000, output_tokens: 400, total_tokens: 210400 },
+            last_token_usage: { input_tokens: 92000, cached_input_tokens: 82800, output_tokens: 120, total_tokens: 92120 },
+            model_context_window: 258400
+          }
+        }
+      })
+    ];
+    for (let i = 0; i < 150; i++) wideLines.push(fillerLine);
+    writeFileSync(wideFile, wideLines.join('\n') + '\n', 'utf8');
+
+    const wideParsed = readCodexRolloutContext({ threadId: wideThreadId, codexHome });
+    assert.ok(wideParsed);
+    assert.equal(wideParsed.usedTokens, 92000);
+    assert.equal(wideParsed.cachedTokens, 82800);
+    assert.equal(wideParsed.newInputTokens, 9200);
+    assert.equal(wideParsed.maxTokens, 258400);
+    assert.equal(wideParsed.cacheHitPercent, 90);
+  } finally {
+    tmp.clean();
+  }
+});
+
+test('runCodexExec reads live rollout token_count across multi-step execution and separates single-step contextWindow from cumulative usage', async () => {
+  const tmp = makeTempDir('agy-codex-live-rollout-');
+  try {
+    const ws = join(tmp.dir, 'workspace');
+    const codexHome = join(tmp.dir, '.codex');
+    const sessionDayDir = join(codexHome, 'sessions', '2026', '11', '29');
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(sessionDayDir, { recursive: true });
+
+    const threadId = 'thr_multistep_258k';
+    const rolloutFile = join(sessionDayDir, `rollout-2026-11-29T17-10-00-${threadId}.jsonl`);
+    const mockCodex = join(tmp.dir, 'mock-codex-rollout.mjs');
+    writeFileSync(mockCodex, `
+      import { appendFileSync, writeFileSync } from 'node:fs';
+      const rolloutFile = ${JSON.stringify(rolloutFile)};
+      const threadId = ${JSON.stringify(threadId)};
+      const emit = obj => process.stdout.write(JSON.stringify(obj) + '\\n');
+      process.stdin.resume();
+      process.stdin.on('end', () => {
+        emit({ type: 'thread.started', thread_id: threadId });
+        // Even if stdout reports 500000, rollout's real model_context_window (258400) must win
+        emit({ type: 'task_started', model_context_window: 500000 });
+
+        // Step 1 writes first token_count to rollout JSONL before step 1 item.completed
+        writeFileSync(rolloutFile, JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'token_count',
+            info: {
+              total_token_usage: { input_tokens: 78000, cached_input_tokens: 62400, output_tokens: 300, total_tokens: 78300 },
+              last_token_usage: { input_tokens: 78000, cached_input_tokens: 62400, output_tokens: 300, total_tokens: 78300 },
+              model_context_window: 258400
+            }
+          }
+        }) + '\\n', 'utf8');
+        emit({ type: 'item.completed', item: { id: 'c1', type: 'command_execution', command: 'ls', exit_code: 0, aggregated_output: 'a.mjs\\n', duration_ms: 15 } });
+
+        // Step 2 appends final token_count (cumulative 1,103,465 vs last step 149,663)
+        setTimeout(() => {
+          appendFileSync(rolloutFile, JSON.stringify({
+            type: 'event_msg',
+            payload: {
+              type: 'token_count',
+              info: {
+                total_token_usage: { input_tokens: 1103465, cached_input_tokens: 799744, output_tokens: 1679, total_tokens: 1105144 },
+                last_token_usage: { input_tokens: 149663, cached_input_tokens: 141056, output_tokens: 527, reasoning_output_tokens: 28, total_tokens: 150190 },
+                model_context_window: 258400
+              }
+            }
+          }) + '\\n', 'utf8');
+          emit({ type: 'item.completed', item: { id: 'a1', type: 'agent_message', text: 'Multi-step rollout complete.' } });
+          emit({ type: 'turn.completed', usage: { input_tokens: 1103465, cached_input_tokens: 799744, output_tokens: 1679 } });
+          process.exit(0);
+        }, 30);
+      });
+    `, 'utf8');
+
+    const fakeBin = join(tmp.dir, 'codex-rollout-bin');
+    const liveUpdates = [];
+    const res = await runCodexExec({
+      binPath: fakeBin,
+      fromPath: true,
+      prompt: 'Analyze workspace across multiple steps',
+      cwd: ws,
+      permission: 'read-only',
+      model: 'cpa/GPT-6.2-Astra',
+      home: tmp.dir,
+      env: { ...process.env, CODEX_HOME: codexHome },
+      spawnFn: makeFakeSpawnForNodeScript(mockCodex, fakeBin),
+      onStepUpdate: snap => {
+        liveUpdates.push(structuredClone(snap));
+      }
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.threadId, threadId);
+    assert.equal(res.text, 'Multi-step rollout complete.');
+    // Cumulative totals preserved in usage
+    assert.equal(res.usage.inputTokens, 1103465);
+    assert.equal(res.usage.cachedInputTokens, 799744);
+    assert.equal(res.usage.outputTokens, 1679);
+    // Single-step context window and real model_context_window from rollout
+    assert.equal(res.contextWindow, 258400);
+    assert.equal(res.lastInputTokens, 149663);
+    assert.equal(res.lastCachedTokens, 141056);
+    assert.deepEqual(res.codexContextWindow, {
+      usedTokens: 149663,
+      cachedTokens: 141056,
+      newInputTokens: 8607,
+      maxTokens: 258400,
+      usedPercent: 57.9,
+      cacheHitPercent: 94.2
+    });
+
+    // Live updates reflected step 1 rollout (78,000 / 258,400) before step 2 (149,663 / 258,400)
+    const step1Snap = liveUpdates.find(u => u.codexContextWindow?.usedTokens === 78000);
+    assert.ok(step1Snap, 'Expected live step 1 rollout context update');
+    assert.equal(step1Snap.codexContextWindow.maxTokens, 258400);
+    assert.equal(step1Snap.codexContextWindow.usedPercent, 30.2);
+    assert.equal(step1Snap.codexContextWindow.cacheHitPercent, 80);
+
+    const step2Snap = liveUpdates.find(u => u.codexContextWindow?.usedTokens === 149663);
+    assert.ok(step2Snap, 'Expected live step 2 rollout context update');
+    assert.equal(step2Snap.codexContextWindow.maxTokens, 258400);
+    assert.equal(step2Snap.codexContextWindow.usedPercent, 57.9);
+    assert.equal(step2Snap.codexContextWindow.cacheHitPercent, 94.2);
+  } finally {
+    tmp.clean();
+  }
+});
+
+test('runCodexExec abort settles after exit even if stdout and stderr stay open', { timeout: 3000 }, async () => {
+  const controller = new AbortController();
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.exitCode = null;
+  child.kill = signal => child.emit('exit', null, signal);
+  const result = runCodexExec({
+    binPath: 'fake-codex',
+    prompt: 'wait for abort',
+    signal: controller.signal,
+    spawnFn: (_bin, _args, options) => {
+      assert.equal(options.detached, process.platform !== 'win32');
+      return child;
+    }
+  });
+  const keepAlive = setTimeout(() => {}, 2000);
+  try {
+    controller.abort();
+    await assert.rejects(result, { name: 'AbortError' });
+    assert.equal(child.stdout.destroyed, true);
+    assert.equal(child.stderr.destroyed, true);
+  } finally {
+    clearTimeout(keepAlive);
+  }
+});
+
+test('runCodexExec consumes trailing stdout after a normal exit', async () => {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  const result = runCodexExec({ binPath: 'fake-codex', prompt: 'finish', spawnFn: () => child });
+  child.emit('exit', 0, null);
+  await delay(10);
+  child.stdout.end(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Trailing reply' } }));
+  child.emit('close', 0);
+  assert.equal((await result).text, 'Trailing reply');
+});
+
+test('runCodexExec inactivity watchdog keeps active streaming runs alive past idleTimeoutMs and terminates genuinely stalled runs', async () => {
+  const tmp = makeTempDir('agy-codex-idle-');
+  try {
+    const fakeBin = join(tmp.dir, 'codex-idle-bin');
+    // 1. Active worker emitting chunks every 45ms survives past idleTimeoutMs=120ms and completes cleanly
+    const activeRes = await runCodexExec({
+      binPath: fakeBin,
+      prompt: 'keep streaming',
+      cwd: tmp.dir,
+      timeoutMs: 5000,
+      idleTimeoutMs: 120,
+      spawnFn: () => {
+        const child = new EventEmitter();
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.stdin = new PassThrough();
+        child.exitCode = null;
+        child.killed = false;
+        child.kill = () => { child.killed = true; child.exitCode = 1; child.emit('close', 1); };
+        child.stdin.end = (_d, _e, cb) => {
+          if (typeof cb === 'function') cb(null);
+          setTimeout(() => child.stdout.write(JSON.stringify({ type: 'turn.started' }) + '\n'), 45);
+          setTimeout(() => child.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'reasoning', text: 'working' } }) + '\n'), 90);
+          setTimeout(() => child.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Survived past idle window!' } }) + '\n'), 140);
+          setTimeout(() => {
+            child.stdout.end(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 100, output_tokens: 20 } }) + '\n');
+            child.exitCode = 0;
+            child.emit('close', 0);
+          }, 175);
+        };
+        return child;
+      }
+    });
+    assert.equal(activeRes.ok, true);
+    assert.equal(activeRes.text, 'Survived past idle window!');
+
+    // 2. Truly silent stalled process gets reaped cleanly by idleTimeoutMs=80ms well before timeoutMs=5000ms
+    await assert.rejects(
+      () => runCodexExec({
+        binPath: fakeBin,
+        prompt: 'hang forever',
+        cwd: tmp.dir,
+        timeoutMs: 5000,
+        idleTimeoutMs: 80,
+        spawnFn: () => {
+          const child = new EventEmitter();
+          child.stdout = new PassThrough();
+          child.stderr = new PassThrough();
+          child.stdin = new PassThrough();
+          child.exitCode = null;
+          child.killed = false;
+          // Keep a ref'd handle simulating a live hung OS process so Node 22 does not trigger beforeExit before idleTimeoutMs fires.
+          const keepAlive = setTimeout(() => {}, 10_000);
+          child.kill = () => { clearTimeout(keepAlive); child.killed = true; child.exitCode = 1; child.emit('close', 1); };
+          child.stdin.end = (_d, _e, cb) => { if (typeof cb === 'function') cb(null); };
+          return child;
+        }
+      }),
+      err => err.code === 'TIMEOUT' && /stalled with no activity/i.test(err.message)
+    );
+  } finally {
+    tmp.clean();
+  }
+});
+
+test('listCodexModels escalates app-server SIGTERM to SIGKILL after timeout when child ignores SIGTERM', async () => {
+  clearCodexCaches();
+  const tmp = makeTempDir('agy-codex-sigkill-');
+  let keepAlive = null;
+  try {
+    const signals = [];
+    const fakeBin = join(tmp.dir, 'codex-stub');
+    const res = await listCodexModels({
+      force: true,
+      home: tmp.dir,
+      timeoutMs: 30,
+      spawnFn: (_bin, args) => {
+        const child = new EventEmitter();
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.stdin = new PassThrough();
+        child.exitCode = null;
+        child.signalCode = null;
+        child.killed = false;
+        if (args[0] === 'app-server') {
+          // Keep a ref'd handle simulating a live hung OS process so Node 22 does not exit before unref'd timeoutTimer fires.
+          keepAlive = setTimeout(() => {}, 10_000);
+          child.kill = sig => {
+            signals.push(sig);
+            child.killed = true;
+            if (sig === 'SIGKILL') {
+              clearTimeout(keepAlive);
+              keepAlive = null;
+              child.signalCode = sig;
+              child.emit('exit', null, sig);
+              child.emit('close', null, sig);
+            }
+          };
+        } else {
+          // debug models probe fails immediately
+          setImmediate(() => {
+            child.exitCode = 1;
+            child.emit('close', 1);
+          });
+        }
+        return child;
+      },
+      detectFn: async () => ({
+        available: true,
+        path: fakeBin,
+        version: '0.171.0',
+        source: 'codex-cli',
+        fromPath: true,
+        hasCodexHome: false
+      })
+    });
+    assert.equal(res.available, true);
+    assert.deepEqual(signals, ['SIGTERM']);
+    await new Promise(r => setTimeout(r, 320));
+    assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+  } finally {
+    if (keepAlive) clearTimeout(keepAlive);
+    tmp.clean();
+  }
+});
+
+function makeIdleCodexChild() {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.killed = false;
+  child.kill = () => {
+    child.killed = true;
+    child.emit('close', 1);
+  };
+  return child;
+}
+
+test('the default Codex watchdog detects a newly discovered rollout, size growth, and mtime-only changes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tmp = makeTempDir('agy-rollout-heartbeat-');
+  t.after(tmp.clean);
+  const sessions = join(tmp.dir, 'sessions');
+  mkdirSync(sessions);
+  const threadId = 'thread_heartbeat';
+  const file = join(sessions, 'rollout-' + threadId + '.jsonl');
+  const child = makeIdleCodexChild();
+  const result = runCodexExec({
+    binPath: 'fake-codex',
+    prompt: 'stream without JSONL stdout',
+    codexHome: tmp.dir,
+    timeoutMs: 3_600_001,
+    spawnFn: () => child
+  });
+  child.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: threadId }) + '\n');
+
+  t.mock.timers.tick(300_000);
+  assert.equal(child.killed, false);
+  writeFileSync(file, '{"type":"session_meta"}\n');
+  t.mock.timers.tick(600_000);
+  assert.equal(child.killed, false);
+
+  appendFileSync(file, '{"type":"response_item"}\n');
+  t.mock.timers.tick(900_000);
+  assert.equal(child.killed, false);
+
+  const futureMtime = new Date(Date.now() + 10_000);
+  utimesSync(file, futureMtime, futureMtime);
+  t.mock.timers.tick(900_000);
+  assert.equal(child.killed, false);
+
+  const rejected = assert.rejects(result, { code: 'TIMEOUT', message: 'Codex stalled with no activity for 900000ms' });
+  t.mock.timers.tick(900_000);
+  await rejected;
+});
+
+test('a resumed Codex rollout must change and its activity never extends the overall deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tmp = makeTempDir('agy-rollout-deadline-');
+  t.after(tmp.clean);
+  const sessions = join(tmp.dir, 'sessions');
+  mkdirSync(sessions);
+  const threadId = 'thread_heartbeat_resume';
+  const file = join(sessions, 'rollout-' + threadId + '.jsonl');
+  writeFileSync(file, '{"type":"session_meta"}\n');
+  const start = child => runCodexExec({
+    binPath: 'fake-codex',
+    prompt: 'resume',
+    sessionId: threadId,
+    codexHome: tmp.dir,
+    idleTimeoutMs: 120,
+    timeoutMs: 200,
+    spawnFn: () => child
+  });
+
+  const silentChild = makeIdleCodexChild();
+  const stalled = assert.rejects(start(silentChild), { code: 'TIMEOUT', message: 'Codex stalled with no activity for 120ms' });
+  t.mock.timers.tick(120);
+  await stalled;
+
+  const activeChild = makeIdleCodexChild();
+  const timedOut = assert.rejects(start(activeChild), { code: 'TIMEOUT', message: 'Codex timed out after 200ms' });
+  appendFileSync(file, '{"type":"response_item"}\n');
+  t.mock.timers.tick(120);
+  assert.equal(activeChild.killed, false);
+  t.mock.timers.tick(80);
+  await timedOut;
 });

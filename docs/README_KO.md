@@ -224,6 +224,123 @@ sh ./install.sh
 
 ## 변경 이력
 
+### v2.19.8
+
+**새 기능**
+- `paste` 대용량 클립보드 일반 텍스트 붙여넣기(1-32 MiB) 지원: 1-32 MiB의 붙여넣은 일반 텍스트를 PowerTools 로컬 데이터 디렉터리에 비동기 저장하고(14일 / 256 MiB 자동 정리 포함) 파일 참조로 삽입하며 13개 전체 UI 언어를 지원 (PR #265, @LeonMinGod 감사)
+
+**버그 수정 및 안정성**
+- `composer` 속도 통계 및 스파크라인에서 보조 압축 요청과 출력 0 요청을 제외하고 창 평균을 정렬하며 1초 미만 TTFT를 `xxxms` 형식으로 표시. 압축 전 오래된 캐시 막대를 숨기고 용량 초과 시 전체 오류 링을 렌더링하며 색상 견본 인덱스를 맞추고 1M 창에 `<0.1%`를 표시하며 `SpeedIcon`을 로그 스케일로 전환, 사고 토큰 들여쓰기와 13개 언어 설명 추가 및 레터박스 SVG 호버 좌표 수정 (PR #260, #261, #262, @GavinYeow123 감사)
+- `overview` 1달러 미만 비용 스파크라인 평탄화, 연간 히트맵 미래 날짜 및 표시 창 스케일링, 가격 미지정 프로젝트 `-` 및 6위 이후 `__other__` 강조와 하루 미만 툴팁, 0 토큰 빈 헤더, `yesterday` / `24h` 범위 요약, 만료된 계정 필터 폴백, 10만 건 초과 요청 스택 오버플로, 별칭/기기 이름 번역 보호, 모델 열거형 백필 및 폴백 ID 수정 (PR #273, #274, @GavinYeow123 감사)
+- `quota` 주간 할당량의 `expired`와 `unstarted` 상태를 분리하고 7일 클램핑을 적용하며 전체 과거 DB 스캔 없이 대상 WAL/24h 및 범위 제한 폴더 피어 수동 새로고침을 추가, 개요와 상태 패널의 `recorded` / `retryErrors` 및 스트림 우선 `avgTps` 정렬 (#276, @GavinYeow123 감사), 창이 숨겨지거나 대시보드 외 탭에 있을 때 15초 대시보드 폴링 일시 정지 (#275, @GavinYeow123 감사)
+- `session` `telemetry` 토큰 합계를 SQLite `requests`와 일치시키고 `errorCount` 중복을 제거하며 비스트리밍 및 체크포인트 소요 시간을 `modelTimeMs`에 포함, `mtimeMs:size` 기준으로 가격표/환율 읽기를 캐싱하고 로컬 상태 캐시에 UTC 날짜를 포함 (#263, @GavinYeow123 감사)
+- `accounts` 후보 계정 조회 전후와 카운트다운 실행 전에 `stillDepleted()`를 재검증하고 단일 그룹 `active` 폴백을 추가 (PR #259, @yulong-ge 감사)
+- `sidebar` 멀티 탭 사이드 질문의 DOM/fiber 인식과 공유 프로바이더 정리를 강화 (#272, @foreverchen9 감사)
+
+### v2.19.7
+
+**새 기능**
+- `accounts` 설정 -> 계정 -> 자동 전환 아래에 「트리거 할당량 그룹」(`autoSwitchQuotaGroup`, `any` / `active` / `gemini` / `claude`, 기본값 `any`)을 13개 전체 UI 언어로 추가해 5% 사전 점검, 소진 시 자동 전환, 후보 계정 순위 산정 대상 그룹을 제어할 수 있도록 지원 (#250, @Ceasers 감사)
+
+**버그 수정 및 안정성**
+- `quota` `remainingFraction`의 일시적 반등이나 지터로 `segDelta`가 중복 집계되는 문제를 단조 감소 체크포인트 기반 연속 구간 망원 합산과 강화된 `cycleStartMs` 클리핑으로 수정 (#253, @fanchengliu 감사)
+- `sidebar` 대화를 전환한 뒤에도 백그라운드에서 실행 중인 `/btw` 사이드 질문 작업을 사이드바 실행 중 대화 그룹에 계속 표시 (4초 스로틀링 프로브 및 60초 만료) (#252, @Ceasers 감사). 또한 Beta AI 실행 중 턴 검사를 현재 대화로 한정해 백그라운드 작업이 대기 중이거나 새 대화를 잠그지 않도록 수정 (PR #257, @nyt999sq 감사)
+- `ui` 부분 또는 빈 입력창 할당량 헤일로 뒤에 테마 적응형 은은한 닫힌 배경 트랙을 추가해 잔여 할당량 진행률을 명확하게 표시하고, 창이 비활성화되었지만 여전히 보이는 상태에서는 작업 빔을 중간에 멈추지 않고 약 20fps로 스로틀링하며 숨겨진 상태에서는 완전히 일시 정지하도록 개선 (#254, @axunhiro-source 감사)
+- `windows` Windows 직접 실행 바로가기에서 `windowsHide: false`로 Antigravity를 실행해 메인 창이 즉시 나타나도록 수정 (#256, @sfgawrgarf 감사)
+- `subagent` Codex 카탈로그에 `models_cache.json`(4 MiB 상한) 및 `[desktop] enabled-reasoning-efforts` 폴백과 15초 저하 `config.toml` 캐시 TTL을 추가하고, 저장된 Codex 추론 강도를 유지하면서 미구성 모델에 대해 비저하 경고(13개 언어)를 표시하며 `SubagentWorkspaceView`에서 실시간 `phase`를 동기화 (PR #255, @nyt999sq 감사)
+
+### v2.19.6
+
+**새 기능**
+- `overview` 개요의 「모델 통계」 표에서 「비용」 열 바로 오른쪽에 「평균 TTFT」(`Avg TTFT`) 열을 13개 전체 UI 언어로 추가하고, 실제 스트리밍 샘플이 존재할 경우 버퍼링된 꼬리 플러시(`isBufferedTailFlush`)를 자동으로 제외 (PR #234, @qimengdunjia 감사; 버퍼 꼬리 필터링은 PR #239에서 영감을 받음, @Hi-Jiajun 감사)
+- `sync` 멀티 기기 사용량 동기화 아래에 기본값이 꺼짐인 「공유 할당량 풀 (가족 그룹)」 토글을 추가해 서로 다른 계정으로 하나의 가족 그룹 할당량을 공유하는 동기화 기기 합산을 지원하며, 「모든 계정」 주간 할당량 필터링과 지연 동기화 시 `remoteGapLocked` 복구 문제를 수정 (#237, @Fang-Zang 감사)
+
+**버그 수정 및 안정성**
+- `subagent` MCP stdio 종료 시 150초 이상 지속되는 데드락, Shell/Codex 손자 프로세스 stdio 파이프 멈춤, 상한 없는 `Retry-After` 대기, 컨텍스트 압축 `max_completion_tokens` 폴백 및 UTF-8 경계 잘림, `live-status.json` 프로세스 간 경쟁 상태를 수정 (#244, @GavinYeow123 감사). Codex 비활성 워치독 기본값을 15분으로 상향하고 rollout 파일 증가 하트비트와 설정 가능한 `idleTimeoutMs`를 도입 (#247, @SmileYangzy 감사)
+- `backend` 핵심 백엔드 엣지 케이스 7건을 해결: 계정 다시 불러오기 시 `availableModels` 유지, `parseSessionData`의 `workspace` 내보내기, Codex `app-server` `SIGKILL` 단계적 종료, 번역기의 CRLF Markdown 코드 펜스 처리, 다국어 릴리스 노트 미스 캐시 키 불일치, Sidecar 설정 쓰기 보호, 유한 숫자 및 날짜 검증을 포함한 최장 접두사 모델 요금 매칭 (PR #241, @GavinYeow123 감사)
+- `ui` 완료된 `ProgressOrb` 호버 시 발생하는 60fps RAF 누수, `ComposerWorkingBeam` 2Hz `MutationObserver` 폭주 및 WebGL 컨텍스트 손실 폴백, 숨겨진 창에서의 4Hz 알림 폴링, 사이드바 드래그 크기 조절 상태 고착 문제를 수정 (PR #242, @GavinYeow123 감사). Antigravity 내장 브라우저 `WebContentsView`가 도킹된 서브에이전트 패널을 가리는 현상을 방지 (#248, @SmileYangzy 감사)
+- `windows` Windows 직접 실행 바로가기가 번들된 `%APPDATA%\Antigravity\bin\agy-node.cmd`로 폴백하도록 개선 (PR #240, @statertly-pixel 감사)하고, Windows 재실행 워커를 `cmd.exe`에서 분리해 `conhost.exe`가 남지 않고 깔끔하게 종료되도록 수정 (#238, @sfgawrgarf 감사)
+- `security` 동적으로 갱신되는 i18n 속성을 보존하고 `once -> session` 자동 허용 권한 상승을 차단하며, 프록시 URL 자격 증명 마스킹, IPv6 `CONNECT`, RFC 1928 SOCKS5 처리를 강화 (PR #243, @GavinYeow123 감사). RPC 바인딩 전 명시적 CDP 허브 프로브를 요구하고 원격 또는 미프로브 창의 `file.*` RPC를 보호하며, 직접 교차 출처 리다이렉트 시 `x-api-key`/`x-goog-api-key`를 제거하고 macOS 런처 정리 및 Windows `.cmd`/ADS 검증을 강화 (#246, @GavinYeow123 감사)
+- `perf` 대화 기록 검색을 JSON 이스케이프 쿼리 사전 필터와 정확한 마지막 턴 및 제목 복원을 갖춘 예산 제어 비동기 I/O로 업그레이드하고, DB 파싱 캐시를 128항목 LRU로 확장하며 `subagents.stats` 파일 스탬프 캐싱을 추가. `usage-sync` 캐시 상한 설정과 고아 SSH 스냅샷 정리를 적용하고 워크스페이스 도구에 10 MiB 파일 크기 제한 및 Worker 격리 정규식 타임아웃을 도입 (#245, @GavinYeow123 감사)
+
+### v2.19.5
+
+**새 기능**
+- `i18n` 태국어(`ไทย`, 13번째 UI 언어)를 추가해 네이티브 메뉴, 설정 페이지, 카운트다운 및 사고 과정 번역 건너뛰기 감지를 지원 (PR #232, @EEMEEMMEEx 감사)
+- `pricing` 실시간 환율 표시를 전 세계 주요 16개 통화(`USD`, `CNY`, `HKD`, `TWD`, `EUR`, `GBP`, `JPY`, `KRW`, `THB`, `SGD`, `CAD`, `AUD`, `BRL`, `TRY`, `VND`, `RUB`)로 확장하고, `JPY`/`KRW`/`VND`는 소수점 없이 자동 서식 지정하며 기존 `fx-rate.json` 캐시와 하위 호환 유지 (PR #232 기반 확장, @EEMEEMMEEx 감사)
+
+**버그 수정**
+- `quota` 백그라운드 할당량 동기화 정책을 강화해 주기적 백그라운드 폴링, 턴 종료 시 동기화 및 일반 개요 열기에서는 클라이언트 `language_server` 로컬 캐시만 읽고 백그라운드에서 `forceRefresh: true`를 자동 호출하지 않도록 변경. 할당량 관련 표시와 자동 계정 전환이 모두 꺼져 있고 패널이 닫혀 있으면 백그라운드 폴링을 중지하며, 수동 새로고침에 30초 쿨다운과 소진 시 자동 전환 검증에 5분 쿨다운을 추가 (#231, @xCube007 감사)
+- `ui` 설정 페이지 기본 행과 하위 서랍 제목, 슬라이더 라벨 및 설명 텍스트의 글꼴 크기, 굵기, 줄 간격 계층을 통일해 macOS 등 플랫폼에서 하위 항목 라벨이 상위 행보다 더 굵어 보이거나 답답하게 배치되는 문제를 수정 (#225, @inkcoalw-arch 감사)
+
+### v2.19.4
+
+**버그 수정**
+- `updates` Windows 앱 내 업데이트 중 후보 Sidecar `/health` 확인이 시간 초과될 때 잘못 롤백되는 문제를 수정하고, 시간 초과 시 루프백 CDP를 통해 실행 중인 렌더러 버전, 번들 지문 및 정상 상태를 검증하며 검증 전후로 동일한 후보 Sidecar PID와 식별자가 유지되는지 확인 (PR #213 반영 및 검증 후 PID 확인 추가, @xiaojinlucky 감사)
+- `windows` `$env:APPDATA`와 `node --version`을 사용하여 PowerShell `ConstrainedLanguage` 모드에서 `install.ps1` / `uninstall.ps1`이 실패하는 문제를 수정하고, ConstrainedLanguage 정책으로 `Add-Type`이 차단될 때 `credential-vault`에서 마스킹된 진단 로그와 대응 가능한 UI 안내를 제공 (#210, @Ceasers 감사)
+- `progress` OS 동작 줄이기 설정(`prefers-reduced-motion`)이 활성화된 경우에도 3D 작업 진행 구체 옵션이 켜져 있으면 애니메이션을 유지하고(#174와 동일), 창 포커스 해제 또는 숨김 시 자동 일시 중지 동작은 그대로 유지 (#215, @Myoontyee 감사)
+
+### v2.19.3
+
+**버그 수정**
+- `sync` `scripts/sync.mjs`에서 `set-dir --disable` 또는 `add-ssh --disable` 전달 시 즉시 동기화가 실행되던 문제를 수정하고, 동기화 코디네이터에서 로컬 스냅샷 내보내기를 직렬화하며 게시 전 활성화 플래그와 설정 버전을 재확인 (#180, @csszyft 감사)
+- `quota` 가격 미책정 모델 요청이 토큰 수, 요청 수 및 체크포인트에서 누락되어 새로 추가된 모델이 잘못된 원격 격차 감지를 유발하던 문제를 수정하고, 요금 정보가 제공될 때까지 USD 추정을 일시 중지하면서 토큰 추정치는 활성 상태로 유지 (#182, @csszyft 감사)
+- `subagent` 직렬 MCP 디스패치 환경에서 즉시 비차단 실행 및 상태 확인을 할 수 있도록 `external_worker_run`에 `waitMs: 0` 및 `async: true` 지원을 추가하고, `cwd` 생략 시 플러그인 설치 디렉터리로 폴백하지 않도록 수정 (#183, @GavinYeow123 감사)
+
+### v2.19.2
+
+**새 기능**
+- `updates` **설정 -> 정보**에 「안정 버전 (Stable)」 / 「베타 버전 (Beta)」 이중 업데이트 채널을 추가하고, SemVer 2.0 사전 릴리스 비교, 채널별 캐시 격리, 안정 버전 전환 시 다운그레이드 방지 및 간결한 Beta 배지를 지원
+- `progress` 「작업 진행」 아래에 「3D 상태 구체 표시」(`progressOrb`) 하위 토글을 추가하여 레이아웃 이동 없이 3D 구체 캔버스를 비활성화하고 애니메이션 루프를 깔끔하게 중지 (#205, @lkw0831 감사)
+
+**버그 수정**
+- `updates` Powertools 비-TUN 프록시와 환경 변수 프록시가 모두 설정되지 않은 경우 OS 시스템 프록시(Windows/macOS/Linux)로 자동 폴백하며, 시스템 프록시에 연결할 수 없을 때는 직접 연결로 자동 폴백 (#203, @notsoabstract 감사)
+- `sidebar` 150ms 이내에 커서를 벗어나거나 행이 아닌 대상 위로 이동할 때 사이드바 호버 응답 미리보기 카드가 열린 채 멈추는 문제를 수정하고, 포인터 이동 경계 가드와 고아 카드 정리를 추가 (#207, @Hibioru421 감사)
+- `sidebar` 「기본 4점 스피너 숨기기」가 모니터링 그룹 스피너와 실행 중인 하위 작업/서브에이전트 행의 스피너를 숨기지 못하던 문제를 수정 (#202, @foreverchen9 감사)
+- `host` 실시간 주입에 `bundleHash` 콘텐츠 지문 검증을 추가하여 동일 버전 덮어쓰기 설치 시 재시작 없이 UI를 즉시 핫 리로드
+
+### v2.19.1
+
+**새 기능**
+- `custom-css` 기본 꺼짐 선택형으로 영구 저장 및 핫 리로드를 지원하는 사용자 지정 CSS 편집기(`custom.css`)와 AI 프롬프트 도우미를 추가 (#184 / PR #187, `@csszyft` 감사)
+- `subagent` 텍스트 선택 시 표시되는 플로팅「인용」버튼과 후속 입력창 인용 칩, 네이티브 접이식 도구 그룹, 24개 항목 LRU 상세 캐시 및 완료 항목 정리 버튼을 추가 (PR #185, `@csszyft` 감사)
+- `subagent` 하트비트 타임아웃과 재시도를 지원하는 4대 프로토콜 Direct-API SSE 스트리밍 및 모델 컨텍스트 창 카탈로그 기반 자동 컨텍스트 압축을 추가 (PR #185, `@csszyft` 감사)
+- `turn-meta` 단독 수동 `/compact` 턴 비용을 사용자 말풍선 아래 오른쪽 정렬로 표시하고 빈 응답, 실패, 429 생성 기록을 걸러내어 압축 추정치 왜곡을 방지 (PR #190, `@csszyft` 감사)
+- `updates` **설정 -> 정보**의 릴리스 노트를 `docs/README_<LANG>.md`에서 전체 12개 언어로 현지화하고 이중 언어 폴백 및 비차단 지연 로딩을 지원 (PR #198, `@nhattuan612` 감사)
+
+**버그 수정**
+- `update` 버전 간 패키지 검증(`crossVersion`)을 분리하고「다운로드 중...」상태에서 멈추는 대신 업데이트 오류를 직접 표시하며, `update-worker.log` 및 워커 비정상 종료 시 빠른 실패 처리와 다운로드 배너 닫기 버튼을 추가 (#177, #193, #197 / PR #191, `@jakero` 감사)
+- `subagent` 오른쪽 Powertools 서브에이전트 개요와 도킹 사이드바를 현재 활성 대화로 엄격히 제한(빈 세션 전환 시 자동 숨김, 대화별 상태 복원 및 인라인「현재 / 전체」전환 지원)하고, 동시 상위 세션 귀속 판별을 강화하며, 사용자 말풍선 모서리 잘림과 Flex 가로 넘침을 수정하고「인용」및「웹 검색」에 인라인 SVG 아이콘을 적용
+- `subagent` Windows npm 전역 `codex.exe` 심(shim) 감지를 수정하고 Store MSIX ACL 안내를 추가(#176 / PR #186, `@GavinYeow123` 감사), 하드코딩된 `maxTokens` 상한을 제거하고 빈 추론 보호를 적용(PR #178, `@csszyft` 감사), Gemini `thoughtSignature`와 네이티브 `functionCall.id`를 명시적 `syntheticId` 태그와 함께 보존(#181 / PR #194, `@BigApple12138` 감사), 그리고 직접 `http://` 사용자 지정 AI 제공자 엔드포인트를 허용 (#201)
+- `ssh` & `translate` `lib/native-client.js`에서 누락된 `reconnectSshWindow` 내보내기(#170 / PR #171, `@qimengdunjia` 감사), `lib/translator.mjs`의 `useCache`/`kind: 'title'`, 그리고 Sidecar 설정 동기화를 복원 (PR #175, `@everlst` 감사)
+- `accounts` Windows 재시작 보안을 강화(Junction/재분석 지점 검사, 영수증 검증, `runSwitchExclusive` 뮤텍스, Win32 `1168` 오류 구분)하고 VBScript 없이 계정 전환 재시작 후에도 미전송 입력창 초안을 보존 (#188 / PR #189, `@csszyft` 감사)
+- `ui` & `i18n` Beta 설정의 중복 섹션 제목(「번역」/「지원 및 에이전트」)을 제거하고, QuickPopover 설정의 flex-shrink 잘림 및 모든 언어의「요청」표에서 타임스탬프 열과 모델 열 겹침 문제를 수정(PR #199, `@jakero` 감사)했으며, 전체 12개 언어에서 누락된 네이티브 UI 번역을 보완 (PR #192, `@Assistest` 감사)
+
+### v2.19.0
+
+**새 기능**
+- `overview` 개요에 프로젝트/작업 공간별 사용량 도넛 차트와 28칸 활동 히트맵 목록을 추가하고 토큰, 요청 수, 비용 지표 전환을 지원 (PR #167, `@hankexu` 감사)
+- `ssh` Linux SSH 창에서 원격 다중 계정 자격 증명 암호화 백업, 재연결 포함 계정 전환 및 요청 시간대별 사용량 귀속 집계를 지원 (#170 / PR #171, `@qimengdunjia` 감사)
+- `sidebar` 사이드바 상단 고정「실행 중」모니터링 그룹에 읽지 않은 대화 선택 유지, 드래그/키보드 높이 조절 및 호버 응답 미리보기를 추가 (#165 / PR #172, `@FlowerOfFire`, `@openai0229` 감사)
+- `translate` 고급 설정에 선택형「새 대화 제목 자동 번역」을 추가해 기존 또는 수동 편집 제목을 덮어쓰지 않고 로컬 네이티브 API로 새 대화 이름을 변경 (PR #175, `@everlst` 감사)
+- `auto-allow` 통계 및 채팅에 기본 꺼짐「권한 승인 프롬프트 자동 허용」을 추가하고 허용 범위 및 Turbo 전용 제한 옵션을 지원 (PR #166, `@shusfun` 감사)
+- `windows` 비-TUN 프록시 설정에 원스텝 Windows 바탕 화면 바로 실행 바로 가기를 추가해 콜드 스타트 시 재시작 없이 프록시와 디버그 포트를 즉시 적용 (#168, `@wuyi-levard` 감사)
+- `ui` 좁은 창 레이아웃, 탭 콘텐츠 가로 슬라이드 전환, 통합 팝오버 닫힘 모션 및 상단 고정 필터 바를 개선 (PR #162, `@ChouChiu` 감사)
+
+**버그 수정**
+- `subagent` 도킹된 서브에이전트 창을 제목 중심의 간결한 헤더와 가운데 정렬 680px 열로 네이티브 스타일에 맞추고 상단 표시줄의 중복「서브에이전트」탭을 제거
+- `subagent` Codex rollout의 `last_token_usage` 및 `model_context_window`를 실시간으로 읽고 분리된 Anthropic 캐시 토큰을 합산해 서브에이전트 컨텍스트 창 오차를 수정
+- `subagent` 백그라운드 분리 실행, `waitOnly` 이어받기 대기 및 비활성 감시 워치독을 도입해 장시간 외부 서브에이전트가 3분 MCP 제한에서 중단되는 문제를 수정
+- `quota` 이미 소진된 계정에 새 환경으로 로그인할 때 할당량이 과소 추정되는 문제를 수정: 16개 체크포인트 이후에도 원격 소진 격차 플래그를 유지하고 첫 샘플 판정을 완화하며 검증된 로컬 증분 구간을 우선 반영
+- `accounts` 저장된 계정이 3개를 초과할 때 사이드바 계정 팝오버 행이 찌그러지고 겹치는 문제를 수정 (#173, `@onekuta` 감사)
+- `tooltip` 턴 하단 통계 호버 툴팁이 대상이나 창 밖으로 벗어난 뒤 닫히지 않는 문제를 수정 (#169, `@Hibioru421` 감사)
+- `motion` OS 동작 줄이기 설정이 켜져 있어도 사용자가 명시적으로 켠 입력창 및 사이드바 빔 애니메이션이 정상 재생되도록 수정 (#174, `@YttriumWillow` 감사)
+- `windows` 비-ASCII 사용자 이름으로 인해 Antigravity의 `agy-node.cmd`가 실패할 때 설치된 `sidecar.json`을 로컬 ASCII 경로의 `node.exe`로 자동 패치해 Sidecar 실행 오류를 해결 (#138, `@xyjddd` 감사)
+
+**성능**
+- `motion` 창이 숨겨지거나 포커스를 잃으면 입력창 작업 빔과 3D 진행 구체 렌더링을 자동 일시 중지해 백그라운드 자원 소모를 절감 (PR #162)
+- `sidebar` 호버 응답 미리보기의 DOM 감시 범위를 좁혀 전체 `document.body` 하위 트리 감시와 불필요한 레이아웃 재계산을 방지
+
 ### v2.18.0
 - **서브에이전트 (Powertools) (Beta, 기본 꺼짐)**: 공식 MCP(`agy-powertools_external`)와 점진적 Skill을 통해 로컬 저장소의 읽기/쓰기, 테스트, 리뷰 작업을 로컬 OpenAI Codex(독립 `codex` CLI 및 Windows Store / macOS `Codex Desktop` 내장 바이너리를 자동 감지하고 대소문자 그대로의 동적 모델 목록과 모델별 추론 강도 지원) 또는 4대 프로토콜 사용자 지정 제공자 모델로 위임하며, `PreInvocation` 훅 오버헤드가 전혀 없습니다.
 - **네이티브 도킹 사이드 창, 탭 및 전체 화면 작업 공간**: 개요 패널에 컨텍스트 링과 정확한 모델명 배지를 갖춘 `32px` 단일 줄 `서브에이전트 (Powertools)` 섹션을 추가했습니다. 클릭하면 기본 보조 창 탭 표시줄에 통합된 도킹 보기로 열거나 독립 전체 화면 작업 공간으로 확장할 수 있으며, 기본 Markdown, 접이식 블록, 사용자 말풍선을 재사용해 사고 과정, 도구 호출, `+X -Y` 파일 변경량, 컨텍스트/속도 팝오버, 후속 멀티턴 대화 및 복사 가능한 Codex 터미널 이어받기 명령을 표시합니다.

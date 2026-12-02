@@ -27,9 +27,10 @@ const isDirectRun = (() => {
 
 if (isDirectRun) {
   const paths = installationPaths();
-  const settings = createSettingsStore();
+  const settings = createSettingsStore(paths.data);
   const fxStore = createExchangeRateStore(paths.data, { home: paths.home, env: process.env });
-  if (settings.get().currency === 'CNY') void fxStore.refresh().catch(() => {});
+  const initCurrency = settings.get().currency;
+  if (initCurrency && initCurrency !== 'USD') void fxStore.refresh({ currency: initCurrency }).catch(() => {});
   const remoteSsh = isRemoteSshEnvironment();
   let missingPortPolls = 0, shortcutsHealed = false, everConnectedDebugPort = false;
   const relaunchCoordinator = createColdStartRelaunchCoordinator({
@@ -157,7 +158,7 @@ if (isDirectRun) {
         mode: remoteSsh ? 'ssh-remote' : 'local',
         manualCommand: remoteSsh ? '' : manualLaunchCommand({ home: paths.home }),
         proxy: remoteSsh ? null : inspectProxyRuntime(current, process.env),
-        update: updateStatus(undefined, version)
+        update: updateStatus(paths.home, version)
       };
     },
     onRelaunch: async () => {
@@ -168,14 +169,28 @@ if (isDirectRun) {
     },
     onSetSettings: patch => {
       const prev = settings.get();
-      const next = settings.set(patch);
+      const nextPatch = patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...patch } : patch;
+      if (
+        Object.hasOwn(DEFAULT_SETTINGS, 'betaSidebarTitleTranslateSince') &&
+        nextPatch &&
+        nextPatch.betaSidebarTitleTranslate === true &&
+        !prev.betaSidebarTitleTranslate &&
+        !(Number(nextPatch.betaSidebarTitleTranslateSince) > 0)
+      ) {
+        nextPatch.betaSidebarTitleTranslateSince = Date.now();
+      }
+      const next = settings.set(nextPatch);
       if (prev.betaThinkingTranslate && !next.betaThinkingTranslate) stop.purgeTranslateCache?.();
-      if (next.currency === 'CNY') void fxStore.refresh().catch(() => {});
+      stop.syncTitleRenamer?.();
+      if (next.currency && next.currency !== 'USD') void fxStore.refresh({ currency: next.currency }).catch(() => {});
       return next;
     },
-    onCheckUpdate: () => checkForUpdates({ currentVersion: version }),
-    onInstallUpdate: ({ version: expectedVersion } = {}) => startUpdate({ currentVersion: version, expectedVersion }),
-    onUpdateStatus: () => updateStatus(undefined, version)
+    onCheckUpdate: () => {
+      const current = settings.get();
+      return checkForUpdates({ currentVersion: version, channel: current.updateChannel, language: current.language, home: paths.home });
+    },
+    onInstallUpdate: ({ version: expectedVersion } = {}) => startUpdate({ currentVersion: version, expectedVersion, channel: settings.get().updateChannel, home: paths.home }),
+    onUpdateStatus: () => updateStatus(paths.home, version)
   }).catch(() => async () => {});
   const close = await serveRuntime({ directory: join(paths.data, 'runtime'), version, stop, health: stop.health });
   for (const event of ['SIGINT', 'SIGTERM']) process.on(event, async () => { await stop(); await closeWebUi(); await close(); process.exit(0); });

@@ -15,18 +15,18 @@
 ### 保留的能力
 - **顶部管理页签**：`概览 | 请求事件 | 错误事件 | 额度 | 价格 | 设置` 全部保留。
 - **设置页分类（仅 3 项）**：
-  1. `常规与外观`（`general`）：启用开关、界面语言、本地字体、紧凑排版、用户消息气泡着色、标题栏快捷概览。
-  2. `动效与侧栏`（`beams`）：输入框流光、输入框额度光环、侧栏运行中流光、侧栏进行中分组、项目显示会话数、任务栏未读提醒、会话目录、保持概览、窄窗口固定概览。
+  1. `常规与外观`（`general`）：启用开关、界面语言、本地字体、紧凑排版、用户消息气泡着色、自定义样式（CSS）、标题栏快捷概览。
+  2. `动效与侧栏`（`beams`）：工作时输入框流光（与上游一致，仅 Agent 工作时显示）、输入框额度光环、侧栏运行中流光、侧栏进行中分组、项目显示会话数、任务栏未读提醒、会话目录、保持概览、窄窗口固定概览。
   3. `统计与进度`（`features`）：费用口径、Token 单位、币种、上下文圆环、速度与统计、底栏指标样式、任务进度、概览显示账号额度、输入框额度指示器、子智能体统计、每轮用时、每轮底栏统计。
 - **关于与手动更新**：设置页底部保留「关于 / 检查更新」卡片，更新源指向 `https://github.com/poettian/agy-powertools`，`autoCheckUpdates` 默认关闭，仅手动点击检查更新时请求 GitHub。
 - **macOS 自动启用**：`macAutoRelaunch` 在默认配置中保持开启，确保正常启动原版 Antigravity 时可带调试端口自动启用插件。
 
 ### 禁用的能力
 以下类别不提供入口，并在配置层强制锁死关闭：
-- **会话增强**：阶段汇报（`stageUpdates`）、并行检索与读取（`efficientIO`）、全文检索（`sessionSearch`）、分支会话（`responseBranch`）、原位消息编辑（`messageEdit`）、文件右键菜单（`fileContextMenu`）、SSH 粘贴识别（`sshCommandPaste`）、长文本粘贴转附件（`pasteCollapse`）、拖拽文件夹建项目（`sidebarFolderDrop`）。
+- **会话增强**：阶段汇报（`stageUpdates`）、并行检索与读取（`efficientIO`）、全文检索（`sessionSearch`）、分支会话（`responseBranch`）、原位消息编辑（`messageEdit`）、自动允许权限（`autoAllow`）、文件右键菜单（`fileContextMenu`）、SSH 粘贴识别（`sshCommandPaste`）、长文本粘贴转附件（`pasteCollapse`）、拖拽文件夹建项目（`sidebarFolderDrop`）。
 - **账号与网络**：多账号切换、侧栏切号器、自动切号、免 TUN 独立代理。
-- **系统与维护（非展示类）**：上下文目标覆盖（`contextLimit`）、多设备用量同步。
-- **高级功能**：思维过程翻译、输入框意图预测、外部子智能体与自定义供应商。
+- **系统与维护（非展示类）**：上下文目标覆盖（`contextLimit`）、多设备用量同步及共享额度池。
+- **高级功能**：思维过程翻译、侧栏标题翻译、输入框意图预测、外部子智能体与自定义供应商。
 
 ## 3. 关键定制实现与原因
 
@@ -41,16 +41,13 @@
 | `project.json`、`package.json` | 仓库与更新源指向 `https://github.com/poettian/agy-powertools` |
 | `lib/settings.mjs` | `autoCheckUpdates` 与所有非展示项默认 `false`；`normalizeSettings()` 通过 `LOCKED_DISABLED_SETTINGS` 强制锁死禁用项，防止旧配置或手动编辑重新激活 |
 | `lib/native-panels.js` | `SETTINGS_CATS` 与 `settingsCategories` 仅保留 `general` / `beams` / `features`（标题为「统计与进度」）；`sections` 仅保留对应的三个纯展示分组 |
-| `lib/native-ui.js` | 同步精简 `defaults`；实现本地额度快照缓存与按需触发逻辑（见 3.3）；输入框流光（`composerWorkingBeam`）开启后常驻显示 |
+| `lib/native-ui.js` | 同步精简 `defaults`；复用上游保守额度同步（仅只读本地 `language_server` 缓存，后台不触发 `forceRefresh`），输入框流光保持与上游一致 |
 | `lib/native-client.js` | `installRequestOverrides()` 仅在存在配置覆盖或编辑态时才包裹 `sendService.sendUserCascadeMessage`，默认保持客户端原生发送函数不变 |
 | `lib/package.mjs` | `PACKAGE_ITEMS` 与 `required` 均不包含 `rules` 与 `mcp_config.json`，仓库中不存在 `rules/` 目录和 `mcp_config.json` |
 
-### 3.3 额度缓存与按需拉取机制（`lib/native-ui.js`）
-- **本地缓存**：每次成功通过客户端内置 RPC `retrieveUserQuotaSummary` 拉取额度后，将序列化后的 `{ email, fetchedAt, groups }` 写入 `localStorage`（键名 `agy_powertools_quota_cache_v1`）；客户端重启时优先从该缓存恢复显示。
-- **自动触发条件**：不存在 60s / 150s 定时轮询。仅当 `options.enabled && options.composerQuota`（「输入框额度指示器」开启）时，才在以下两种时机自动触发内置 RPC：
-  1. 本地无有效缓存数据（首次开启开关或缓存为空时）；
-  2. 用户发送消息并等待 Antigravity 响应完毕后（`turnJustFinished`），触发一次 `forceRefresh: true` 刷新并回写本地缓存。
-- **手动刷新**：用户在界面主动点击刷新按钮时仍可触发一次查询。
+### 3.3 额度同步机制（`lib/native-ui.js`）
+- 沿用上游 `v2.19.5+` 保守策略：后台轮询与每轮响应结束后均调用 `retrieveUserQuotaSummary({})`（仅读取客户端 `language_server` 本地缓存，不触发后台 `forceRefresh: true`），且受 `needsBackgroundQuotaSync()` 按需门控——未开启任何额度展示且未打开 Powertools 面板时不轮询。
+- 手动点击刷新按钮时允许触发 `forceRefresh: true`，并受 30 秒冷却保护。
 
 ## 4. 同步上游与交付核对清单
 
