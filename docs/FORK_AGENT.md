@@ -7,7 +7,7 @@
 **只保留纯读取与前端展示类功能，不改动 Antigravity 原生能力与发往后端的请求。**
 
 - 界面增强仅作用于本地 DOM 渲染、样式排版、动效与本地会话/用量数据统计展示。
-- 严禁向发往 Gemini / Antigravity 后端的对话请求注入 Prompt、改写上下文上限、包裹消息发送流程、注册额外 MCP 服务或通过 `rules/` 注入系统规则。
+- 严禁向发往 Gemini / Antigravity 后端的对话请求注入 Prompt、改写上下文上限、包裹消息发送流程、注册额外 MCP 服务，或通过 `rules/`、`skills/` 注入系统规则与技能描述。
 - 严禁引入后台定时轮询客户端/后端接口的行为。
 
 ## 2. 功能边界
@@ -43,7 +43,7 @@
 | `lib/native-panels.js` | `SETTINGS_CATS` 与 `settingsCategories` 仅保留 `general` / `beams` / `features`（标题为「统计与进度」）；`sections` 仅保留对应的三个纯展示分组 |
 | `lib/native-ui.js` | 同步精简 `defaults`；复用上游保守额度同步（仅只读本地 `language_server` 缓存，后台不触发 `forceRefresh`），输入框流光保持与上游一致 |
 | `lib/native-client.js` | `installRequestOverrides()` 仅在存在配置覆盖或编辑态时才包裹 `sendService.sendUserCascadeMessage`，默认保持客户端原生发送函数不变 |
-| `lib/package.mjs` | `PACKAGE_ITEMS` 与 `required` 均不包含 `rules` 与 `mcp_config.json`，仓库中不存在 `rules/` 目录和 `mcp_config.json` |
+| `lib/package.mjs` | `PACKAGE_ITEMS` 与 `required` 均不包含 `rules`、`skills` 与 `mcp_config.json`，仓库中不存在 `rules/`、`skills/` 目录和 `mcp_config.json` |
 
 ### 3.3 额度同步机制（`lib/native-ui.js`）
 - 沿用上游 `v2.19.5+` 保守策略：后台轮询与每轮响应结束后均调用 `retrieveUserQuotaSummary({})`（仅读取客户端 `language_server` 本地缓存，不触发后台 `forceRefresh: true`），且受 `needsBackgroundQuotaSync()` 按需门控——未开启任何额度展示且未打开 Powertools 面板时不轮询。
@@ -53,7 +53,7 @@
 
 每次合并上游（`upstream/main`）或修改本仓库后，请逐项核对：
 
-1. **检查仓库文件**：确认 `rules/` 目录与 `mcp_config.json` 未被重新引入。
+1. **检查仓库文件**：确认 `rules/`、`skills/` 目录与 `mcp_config.json` 未被重新引入。
 2. **检查默认与锁定配置**：确认上游新增的任何改动客户端能力、注入 Prompt 或发起外网/后端请求的设置项已加入 `lib/settings.mjs` 的 `LOCKED_DISABLED_SETTINGS` 与 `lib/native-ui.js` 的 `defaults`。
 3. **检查设置页 UI**：确认 `lib/native-panels.js` 仅展示 `常规与外观`、`动效与侧栏`、`统计与进度` 与底部「关于」卡片。
 4. **检查额度拉取**：确认 `lib/native-ui.js` 中没有恢复定时轮询，所有自动 `refreshAccount` 调用均受 `options.composerQuota` 与缓存/响应完成条件约束。
